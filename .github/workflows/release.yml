@@ -1,0 +1,45 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+      - name: Build RecompCook.exe
+        shell: pwsh
+        run: ./tools/publish.ps1
+      - name: Check the version matches the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $want = '${{ github.ref_name }}'.TrimStart('v')
+          $have = (Get-Item dist/app/RecompCook.exe).VersionInfo.ProductVersion -replace '\+.*$', ''
+          if ($have -ne $want) { throw "RecompCook.csproj says $have, the tag says $want" }
+      - name: Test a recipe file can be packed
+        shell: pwsh
+        run: ./tools/pack-recipe.ps1 recipes/sample-hello
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RecompCook
+          path: dist/app/RecompCook.exe
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $hash = (Get-FileHash dist/app/RecompCook.exe -Algorithm SHA256).Hash.ToLower()
+          $notes = "Built by GitHub Actions from commit ${{ github.sha }}.`n`nSHA-256 of RecompCook.exe: ``$hash``"
+          gh release create '${{ github.ref_name }}' dist/app/RecompCook.exe --title "Recomp Cook ${{ github.ref_name }}" --notes $notes

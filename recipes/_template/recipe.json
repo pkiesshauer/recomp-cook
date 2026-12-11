@@ -1,0 +1,53 @@
+{
+  // Copy this folder, rename it, and fill in the TODOs. See docs/recipe-format.md.
+  "schemaVersion": 1,
+  "id": "my-game-recomp",
+  "name": "My Game (PC port)",
+  "version": "1.0.0",
+  "description": "TODO: one or two plain sentences on what this builds.",
+  "tested": "2026-12-10",
+  "notes": "TODO: anything the player should know, e.g. which game version to dump.",
+
+  // The project being built. Pin a full commit SHA so builds are repeatable.
+  "source": {
+    "repo": "https://github.com/OWNER/REPO.git",
+    "commit": "0000000000000000000000000000000000000000"
+  },
+
+  // Once build.sh also works without Docker (see "Building without Docker" in docs/recipe-format.md):
+  // "direct": ["llvm-mingw", "cmake", "ninja", "python"],
+
+  "inputs": [
+    {
+      "id": "game",                      // build.sh reads it with: input_path game
+      "label": "Game file",
+      "description": "Your own dump of the game.",
+      "match": ["*.z64"],                 // file-name globs; use "**/name" to search subfolders by path
+      "variants": [                       // leave out to accept any matching file
+        { "label": "US 1.0", "sha1": "0000000000000000000000000000000000000000", "set": { "GAME_REGION": "us" } }
+      ]
+    }
+  ],
+
+  "settings": [
+    {
+      "key": "GAME_REGION",
+      "label": "Game version",
+      "description": "Set automatically when your game file is recognized.",
+      "type": "choice",
+      "default": "us",
+      "options": [ { "value": "us", "label": "US" } ]
+    },
+    {
+      "key": "BUILD_TYPE",
+      "label": "Build type",
+      "description": "Release is normal. Debug gives more detail if something breaks.",
+      "type": "choice",
+      "default": "release",
+      "options": [
+        { "value": "release", "label": "Release" },
+        { "value": "debug", "label": "Debug" }
+      ]
+    }
+  ]
+}

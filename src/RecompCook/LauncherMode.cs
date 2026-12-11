@@ -1,0 +1,181 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace RecompCook;
+
+/// <summary>
+/// <c>--run … --launcher</c>: a build run by a game launcher (Quiver, RecompLauncher) as a game's setup step.
+/// Prints only <c>progress 0.4 What it's doing</c> lines and, when it fails, what the player can do about it.
+/// No folder paths: a launcher may send the last lines of a failed setup to its makers. Everything else is in the report.
+/// </summary>
+public static class LauncherMode
+{
+    // Share of the bar for what comes before the recipe's own steps.
+    const double Checked = 0.05, ImageReady = 0.20;
+    // Ninja and friends: "[123/4567] Compiling…"
+    static readonly Regex CountRx = new(@"^\s*\[(\d+)/(\d+)\]", RegexOptions.Compiled);
+
+    static readonly object Gate = new();
+    static double fraction;
+    static string text = "";
+    static string printed = "";
+
+    static void Report(double f, string t)
+    {
+        lock (Gate)
+        {
+            fraction = Math.Clamp(Math.Max(f, fraction), 0, 1); // never backwards
+            text = t;
+            var line = FormattableString.Invariant($"progress {fraction:0.000} {text}");
+            if (line == printed) return;
+            printed = line;
+            Console.WriteLine(line);
+        }
+    }
+
+    static int Fail(int code, string message)
+    {
+        lock (Gate) Console.Error.WriteLine(message);
+        return code;
+    }
+
+    sealed class Texts : IProgress<string>
+    {
+        public void Report(string value) => LauncherMode.Report(0.02, value);
+    }
+
+    public static async Task<int> RunAsync(string recipeArg, string? input, string output, Dictionary<string, string> sets, bool? route)
+    {
+        // Launchers read UTF-8, whatever this PC's own code page is.
+        var utf8 = new System.Text.UTF8Encoding(false);
+        Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
+        Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
+        try { return await BuildAsync(recipeArg, input, output, sets, route); }
+        catch (Exception ex)
+        {
+            // Its message can hold folder paths, so it goes into a file.
+            try { File.WriteAllText(Path.Combine(AppPaths.Init(launcher: true).Data, "last-error.txt"), ex.ToString()); } catch { }
+            var why = ex is IOException or UnauthorizedAccessException
+                ? "A file couldn't be read or written. Check that the disk isn't full and that no other program is using the game's files."
+                : "Something unexpected went wrong.";
+            return Fail(1, why + " The details are in last-error.txt in the " + AppPaths.LauncherFolder + " folder.");
+        }
+    }
+
+    static async Task<int> BuildAsync(string recipeArg, string? input, string output, Dictionary<string, string> sets, bool? route)
+    {
+        Report(0, "Getting ready");
+        // A launcher may take a long silence for a program that hangs.
+        using var alive = new Timer(_ => { lock (Gate) Console.WriteLine(printed); }, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+
+        var paths = AppPaths.Init(launcher: true);
+        RunnerFiles.Extract(paths);
+        Recipe r;
+        RecipeStore store;
+        try
+        {
+            store = new RecipeStore(paths);
+            r = File.Exists(recipeArg) || Directory.Exists(recipeArg)
+                ? store.Import(recipeArg)
+                : store.Find(recipeArg) ?? throw new ArgumentException("The recipe isn't there.");
+        }
+        catch (Exception ex) { return Fail(2, "This game's recipe couldn't be read" + (ex is IOException or UnauthorizedAccessException ? "." : ": " + ex.Message)); }
+
+        bool direct = route == true && r.CanBuildDirect;
+        if (!direct)
+        {
+            var (state, message) = await DockerStatus.CheckAsync();
+            if (state == DockerStatus.State.NotRunning && DockerStatus.DesktopExe() != null)
+            {
+                Report(0.01, "Starting Docker Desktop (this can take a minute or two)");
+                (state, message) = await DockerStatus.StartAsync();
+            }
+            if (state != DockerStatus.State.Ok)
+            {
+                if (route != false && r.CanBuildDirect) direct = true;
+                else if (state == DockerStatus.State.NotInstalled)
+                    return Fail(3, "This game is built on your PC with Docker Desktop, which isn't installed. Install it from docker.com, restart the PC, then try again.");
+                else return Fail(3, message);
+            }
+        }
+
+        var matches = new List<MatchedInput>();
+        if (r.Inputs.Count > 0)
+        {
+            if (input == null) return Fail(2, "Choose your copy of the game first.");
+            input = Path.GetFullPath(input);
+            if (InputMatcher.PathProblem(r, input) is { } problem) return Fail(4, problem);
+            matches = await InputMatcher.MatchAsync(r, input, new Texts(), CancellationToken.None);
+            foreach (var m in matches.Where(m => !m.Ok)) Fail(4, m.Message);
+            if (matches.Any(m => !m.Ok)) return 4;
+        }
+
+        var locked = new Dictionary<string, string>();
+        foreach (var m in matches)
+            foreach (var kv in m.Variant?.Set ?? new())
+                locked[kv.Key] = kv.Value;
+        var stored = SettingsFile.Load(paths, r.Id);
+        foreach (var kv in sets) stored[kv.Key] = kv.Value;
+        var settings = SettingsFile.Effective(r, stored, locked);
+        foreach (var s in r.AllSettings())
+            if (s.Validate(settings[s.Key]) is { } err) return Fail(2, $"Setting '{s.Label}' {err}.");
+
+        if (direct && !DirectDialog.Agreed(r, store))
+        {
+            Report(0.04, "Waiting for your answer in the Recomp Cook window");
+            if (!DirectDialog.Ask(r, store)) return Fail(3, "The build was cancelled. Nothing was downloaded.");
+        }
+
+        output = Path.GetFullPath(output);
+        Directory.CreateDirectory(output);
+
+        var runner = new BuildRunner();
+        double from = Checked, to = ImageReady;
+        string doing = "Getting the build tools (slow the first time)";
+        runner.Setup += (done, t) => Report(Math.Round(Checked + (ImageReady - Checked) * done, 3), t);
+        Report(from, doing);
+        runner.Step += (n, t, name) =>
+        {
+            double each = (1 - ImageReady) / Math.Max(t, 1);
+            from = ImageReady + (n - 1) * each;
+            to = from + each;
+            doing = name;
+            Report(from, doing);
+        };
+        runner.Line += l =>
+        {
+            var m = CountRx.Match(l);
+            if (!m.Success || from < ImageReady) return;
+            double done = double.Parse(m.Groups[1].Value), all = double.Parse(m.Groups[2].Value);
+            if (all > 0 && done <= all) Report(Math.Round(from + (to - from) * done / all, 2), doing);
+        };
+
+        var started = DateTime.Now;
+        int code = await runner.RunAsync(new RunRequest(r, input ?? "", output, settings, matches, paths.Runner, direct), CancellationToken.None);
+        ReportWriter.Write(new RunReport
+        {
+            Recipe = r, InputPath = input ?? "", OutputDir = output, Settings = settings, Inputs = matches,
+            Log = runner.Log, ExitCode = code, Cancelled = runner.Cancelled, Direct = direct, Error = runner.LastError,
+            SourceCommit = runner.SourceCommit, Started = started, Finished = DateTime.Now,
+        }, paths, Path.Combine(paths.Data, "report"));
+        if (code == 0)
+        {
+            Report(0.99, "Keep the build files? Answer in the Recomp Cook window");
+            var size = await Cleanup.MeasureAsync(r, direct);
+            if (KeepDialog.AskDelete(r.Name, size, direct, keepAfter: 60))
+            {
+                Report(0.99, "Deleting the build files");
+                await Cleanup.FreeAsync(r, direct); // the game is ready either way
+            }
+            Report(1, "Done");
+            return 0;
+        }
+        Fail(code, runner.LastError ?? "The build failed.");
+        return Fail(code > 0 ? code : 1, $"The full log is build.log in {AppPaths.LauncherFolder}\\report, inside this game's folder.");
+    }
+}

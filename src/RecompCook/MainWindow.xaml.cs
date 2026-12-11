@@ -1,0 +1,780 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace RecompCook;
+
+public partial class MainWindow : Window
+{
+    enum CheckKind { Ok, Fail, Warn, Pending }
+
+    static readonly Brush Green = Brush("#16A34A"), Red = Brush("#DC2626"), Amber = Brush("#D97706"), Gray = Brush("#6B7280"), Ink = Brush("#111827");
+
+    readonly AppPaths paths;
+    readonly RecipeStore store;
+    readonly ConcurrentQueue<string> logQueue = new();
+    readonly DispatcherTimer logTimer, inputDebounce;
+    readonly Dictionary<string, Control> settingControls = new();
+    readonly Dictionary<string, TextBlock> settingHints = new();
+
+    Recipe? recipe;
+    Dictionary<string, string> stored = new();
+    readonly Dictionary<string, string> locked = new();
+
+    List<MatchedInput>? matches;
+    bool matching;
+    string? matchProgress, matchError;
+    CancellationTokenSource? matchCts, runCts;
+
+    DockerStatus.State dockerState = DockerStatus.State.Checking;
+    string dockerMsg = "Checking Docker…";
+    bool dockerStarting;
+
+    bool running, loading;
+    string? lastReportDir;
+    string? lastReportRecipe;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        paths = AppPaths.Init();
+        RunnerFiles.Extract(paths);
+        store = new RecipeStore(paths);
+        VersionText.Text = "v" + AppInfo.Version;
+
+        logTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(150), DispatcherPriority.Background, (_, _) => FlushLog(), Dispatcher);
+        inputDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        inputDebounce.Tick += (_, _) => { inputDebounce.Stop(); RevalidateInputs(); };
+
+        foreach (var err in store.LoadErrors) AppendLog("WARNING: " + err);
+        RefreshRecipes(store.State.LastRecipe);
+        Loaded += async (_, _) => await CheckDockerAsync();
+    }
+
+    static Brush Brush(string hex) => (Brush)new BrushConverter().ConvertFromString(hex)!;
+
+    // ───────────── Recipes ─────────────
+
+    void RefreshRecipes(string? selectId)
+    {
+        loading = true;
+        RecipeCombo.ItemsSource = null;
+        RecipeCombo.ItemsSource = store.Recipes;
+        loading = false;
+        RecipeEmptyHint.Visibility = store.Recipes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var sel = store.Recipes.FirstOrDefault(r => r.Id == selectId) ?? store.Recipes.FirstOrDefault();
+        if (sel != null) RecipeCombo.SelectedItem = sel;
+        else LoadRecipe(null);
+    }
+
+    void RecipeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!loading) LoadRecipe(RecipeCombo.SelectedItem as Recipe);
+    }
+
+    void LoadRecipe(Recipe? r)
+    {
+        recipe = r;
+        matchCts?.Cancel();
+        matches = null;
+        matchError = null;
+        matching = false;
+        locked.Clear();
+        RemoveRecipeButton.IsEnabled = r != null;
+
+        loading = true;
+        InputBox.Text = r == null ? "" : store.State.For(r.Id).Input ?? "";
+        OutputBox.Text = r == null ? "" : store.State.For(r.Id).Output ?? "";
+        loading = false;
+
+        if (r == null)
+        {
+            RecipeDescription.Text = RecipeNotes.Text = RecipeMeta.Text = "";
+            SettingsPanel.Children.Clear();
+            AdvancedPanel.Children.Clear();
+            settingControls.Clear();
+            NoSettingsHint.Visibility = Visibility.Visible;
+            UpdateChecks();
+            return;
+        }
+
+        store.State.LastRecipe = r.Id;
+        store.SaveState();
+
+        RecipeDescription.Text = r.Description;
+        RecipeNotes.Text = r.Notes ?? "";
+        RecipeNotes.Visibility = string.IsNullOrWhiteSpace(r.Notes) ? Visibility.Collapsed : Visibility.Visible;
+        var meta = new List<string> { $"Recipe version {r.Version}" };
+        if (r.Tested != null) meta.Add($"tested {r.Tested}");
+        if (r.HasRepo) meta.Add($"source {r.Source.Repo} @ {Short(r.Source.Commit)}");
+        if (r.IsLinked) meta.Add($"dev folder: {r.Dir}");
+        RecipeMeta.Text = string.Join("  ·  ", meta);
+
+        var inputRow = NeedsInput(r) ? Visibility.Visible : Visibility.Collapsed;
+        InputLabel.Visibility = InputBox.Visibility = InputBrowseButton.Visibility = inputRow;
+        InputLabel.Text = r.PicksFile ? "Your game file" : "Your game files";
+
+        stored = SettingsFile.Load(paths, r.Id);
+        BuildSettingsUI();
+        RevalidateInputs();
+    }
+
+    static bool NeedsInput(Recipe? r) => r != null && r.Inputs.Count > 0;
+
+    static string Short(string? sha) => sha == null ? "?" : sha.Length > 10 ? sha[..10] : sha;
+
+    async void AddRecipe_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose a recipe",
+            Filter = "Recipes (*.recipe, *.zip, recipe.json)|*.recipe;*.zip;recipe.json|All files (*.*)|*.*",
+        };
+        if (dlg.ShowDialog(this) == true) await ImportRecipeAsync(dlg.FileName);
+    }
+
+    async Task ImportRecipeAsync(string path)
+    {
+        try
+        {
+            var r = await Task.Run(() => store.Import(path));
+            AppendLog($"Added recipe: {r.Name} v{r.Version}");
+            RefreshRecipes(r.Id);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "That recipe couldn't be added:\n\n" + ex.Message, "Recomp Cook",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    void RemoveRecipe_Click(object sender, RoutedEventArgs e)
+    {
+        if (recipe == null) return;
+        var what = recipe.IsLinked ? "unlink the dev folder" : "remove it";
+        if (MessageBox.Show(this, $"Remove '{recipe.Name}' from the list?\n\nThis will {what}. Your game files and built output are not touched.",
+                "Recomp Cook", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        store.Remove(recipe);
+        RefreshRecipes(null);
+    }
+
+    // ───────────── Settings ─────────────
+
+    Dictionary<string, string> Effective() =>
+        recipe == null ? new() : SettingsFile.Effective(recipe, stored, locked);
+
+    void BuildSettingsUI()
+    {
+        SettingsPanel.Children.Clear();
+        AdvancedPanel.Children.Clear();
+        settingControls.Clear();
+        settingHints.Clear();
+        if (recipe == null) return;
+
+        var eff = Effective();
+        foreach (var s in recipe.AllSettings())
+            (s.Advanced ? AdvancedPanel : SettingsPanel).Children.Add(BuildSettingRow(s, eff[s.Key]));
+        NoSettingsHint.Visibility = SettingsPanel.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    FrameworkElement BuildSettingRow(SettingSpec s, string value)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var label = new TextBlock { Text = s.Label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 10, 0) };
+        grid.Children.Add(label);
+
+        Control ctl;
+        switch (s.Type)
+        {
+            case "choice":
+                var cb = new ComboBox
+                {
+                    ItemsSource = s.Options, DisplayMemberPath = nameof(SettingOption.Display),
+                    MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 3, 6, 3),
+                    SelectedItem = s.Options.FirstOrDefault(o => o.Value == value),
+                };
+                cb.SelectionChanged += (_, _) => { if (!loading && cb.SelectedItem is SettingOption o) OnSettingChanged(s.Key, o.Value); };
+                ctl = cb;
+                break;
+            case "bool":
+                var ch = new CheckBox { IsChecked = value == "true", VerticalAlignment = VerticalAlignment.Center };
+                ch.Checked += (_, _) => { if (!loading) OnSettingChanged(s.Key, "true"); };
+                ch.Unchecked += (_, _) => { if (!loading) OnSettingChanged(s.Key, "false"); };
+                ctl = ch;
+                break;
+            default:
+                var tb = new TextBox { Text = value, MinWidth = 280, HorizontalAlignment = HorizontalAlignment.Left };
+                tb.TextChanged += (_, _) => { if (!loading) OnSettingChanged(s.Key, tb.Text.Trim()); };
+                ctl = tb;
+                break;
+        }
+        Grid.SetColumn(ctl, 1);
+        grid.Children.Add(ctl);
+
+        var hint = new TextBlock { Text = s.Description, Style = (Style)FindResource("Hint"), Margin = new Thickness(0, 3, 0, 0) };
+        Grid.SetRow(hint, 1);
+        Grid.SetColumn(hint, 1);
+        grid.Children.Add(hint);
+
+        settingControls[s.Key] = ctl;
+        settingHints[s.Key] = hint;
+        return grid;
+    }
+
+    void OnSettingChanged(string key, string value)
+    {
+        if (recipe == null) return;
+        stored[key] = value;
+        try { SettingsFile.Save(paths, recipe, stored); } catch { /* not fatal */ }
+        UpdateChecks();
+    }
+
+    /// <summary>Shows values chosen automatically from the recognized game file and locks those controls.</summary>
+    void ApplyLocks()
+    {
+        if (recipe == null) return;
+        var eff = Effective();
+        loading = true;
+        foreach (var s in recipe.AllSettings())
+        {
+            if (!settingControls.TryGetValue(s.Key, out var ctl)) continue;
+            bool isLocked = locked.ContainsKey(s.Key);
+            var v = eff[s.Key];
+            switch (ctl)
+            {
+                case ComboBox cb: cb.SelectedItem = s.Options.FirstOrDefault(o => o.Value == v); break;
+                case CheckBox ch: ch.IsChecked = v == "true"; break;
+                case TextBox tb when tb.Text.Trim() != v: tb.Text = v; break;
+            }
+            ctl.IsEnabled = !isLocked;
+            settingHints[s.Key].Text = isLocked ? s.Description + "  (Set automatically from your game file.)" : s.Description;
+        }
+        loading = false;
+    }
+
+    // ───────────── Folders & input checking ─────────────
+
+    void InputBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (loading || recipe == null) return;
+        store.State.For(recipe.Id).Input = InputBox.Text.Trim();
+        store.SaveState();
+        inputDebounce.Stop();
+        inputDebounce.Start();
+    }
+
+    void OutputBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (loading || recipe == null) return;
+        store.State.For(recipe.Id).Output = OutputBox.Text.Trim();
+        store.SaveState();
+        UpdateChecks();
+    }
+
+    void BrowseInput_Click(object sender, RoutedEventArgs e)
+    {
+        if (recipe == null) return;
+        var p = recipe.PicksFile
+            ? PickFile(recipe.Inputs[0], InputBox.Text)
+            : PickFolder("Choose the folder that contains your game files", InputBox.Text);
+        if (p == null) return;
+        InputBox.Text = p;
+        inputDebounce.Stop();
+        RevalidateInputs();
+    }
+
+    void BrowseOutput_Click(object sender, RoutedEventArgs e)
+    {
+        var p = PickFolder("Choose where the finished game should go", OutputBox.Text);
+        if (p != null) OutputBox.Text = p;
+    }
+
+    string? PickFile(InputSpec spec, string current)
+    {
+        var globs = string.Join(";", spec.FileTypes);
+        var d = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose your game file: " + spec.Label,
+            Filter = $"Game file ({globs})|{globs}|All files|*.*",
+        };
+        current = current.Trim();
+        var folder = Directory.Exists(current) ? current : Path.GetDirectoryName(current);
+        if (Directory.Exists(folder)) d.InitialDirectory = Path.GetFullPath(folder);
+        return d.ShowDialog(this) == true ? d.FileName : null;
+    }
+
+    static string? PickFolder(string title, string current)
+    {
+        using var d = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = title, UseDescriptionForTitle = true, ShowNewFolderButton = true,
+        };
+        if (Directory.Exists(current.Trim())) d.SelectedPath = current.Trim();
+        return d.ShowDialog() == System.Windows.Forms.DialogResult.OK ? d.SelectedPath : null;
+    }
+
+    async void RevalidateInputs()
+    {
+        matchCts?.Cancel();
+        var cts = matchCts = new CancellationTokenSource();
+        matches = null;
+        matchError = null;
+        locked.Clear();
+
+        var path = InputBox.Text.Trim();
+        var r = recipe;
+        if (r != null && !NeedsInput(r))
+        {
+            matching = false;
+            matches = new List<MatchedInput>();
+            ApplyLocks();
+            UpdateChecks();
+            return;
+        }
+        var pathProblem = r == null || path.Length == 0 ? null : InputMatcher.PathProblem(r, path);
+        if (r == null || path.Length == 0 || pathProblem != null)
+        {
+            matching = false;
+            matchError = pathProblem;
+            ApplyLocks();
+            UpdateChecks();
+            return;
+        }
+
+        matching = true;
+        matchProgress = "Looking at your game files…";
+        UpdateChecks();
+        try
+        {
+            var progress = new Progress<string>(m =>
+            {
+                if (cts.IsCancellationRequested) return;
+                matchProgress = m;
+                UpdateChecks();
+            });
+            var result = await Task.Run(() => InputMatcher.MatchAsync(r, path, progress, cts.Token));
+            if (cts.IsCancellationRequested) return;
+            matches = result;
+            foreach (var m in result)
+                foreach (var kv in m.Variant?.Set ?? new())
+                    locked[kv.Key] = kv.Value;
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex)
+        {
+            if (cts.IsCancellationRequested) return;
+            matchError = "Couldn't read your game files: " + ex.Message;
+        }
+        matching = false;
+        ApplyLocks();
+        UpdateChecks();
+    }
+
+    static string? OutputProblem(string input, string output, bool inputIsFile)
+    {
+        if (!Path.IsPathFullyQualified(output)) return "Use a full folder path for the output, like D:\\Games\\Built.";
+        if (input.Length == 0 || !Path.IsPathFullyQualified(input)) return null;
+        var i = Path.GetFullPath(input).TrimEnd('\\') + "\\";
+        var o = Path.GetFullPath(output).TrimEnd('\\') + "\\";
+        if (inputIsFile)
+            return i.StartsWith(o, StringComparison.OrdinalIgnoreCase)
+                ? "Your game file is inside the output folder. Choose a different or new folder for the result." : null;
+        if (o.StartsWith(i, StringComparison.OrdinalIgnoreCase) || i.StartsWith(o, StringComparison.OrdinalIgnoreCase))
+            return "The output folder must be separate from the game files folder (not inside it, and not containing it).";
+        return null;
+    }
+
+    // ───────────── Ready check ─────────────
+
+    void UpdateChecks()
+    {
+        ChecksPanel.Children.Clear();
+        bool ok = true;
+
+        bool choice = recipe?.CanBuildDirect == true;
+        var without = MakeButton("Build without Docker", (_, _) => ChooseRoute("direct"));
+        switch (dockerState)
+        {
+            case var _ when UsesDirect:
+                var use = new List<Button>();
+                if (dockerState is DockerStatus.State.Ok or DockerStatus.State.NotRunning) use.Add(MakeButton("Use Docker", (_, _) => ChooseRoute("docker")));
+                var missing = Toolbox.For(recipe!).Where(t => !Toolbox.Has(t)).Sum(t => (double)t.Bytes);
+                AddCheck(CheckKind.Ok, "Building without Docker" + (missing > 0 ? $". {Cleanup.Text(missing)} of tools will be downloaded first; you'll see the list before that." : "."), use.ToArray());
+                break;
+            case DockerStatus.State.Ok:
+                AddCheck(CheckKind.Ok, dockerMsg, choice ? new[] { without } : Array.Empty<Button>());
+                break;
+            case DockerStatus.State.Checking:
+                AddCheck(CheckKind.Pending, dockerMsg);
+                ok = false;
+                break;
+            default:
+                ok = false;
+                var buttons = new List<Button>();
+                if (dockerState == DockerStatus.State.NotRunning && DockerStatus.DesktopExe() != null && !dockerStarting)
+                    buttons.Add(MakeButton("Start Docker", StartDocker_Click));
+                buttons.Add(MakeButton("Check again", async (_, _) => await CheckDockerAsync()));
+                if (choice) buttons.Add(without);
+                AddCheck(CheckKind.Fail, dockerMsg, buttons.ToArray());
+                break;
+        }
+
+        if (recipe == null)
+        {
+            AddCheck(CheckKind.Pending, "Choose or add a recipe.");
+            ok = false;
+        }
+        else
+        {
+            var input = NeedsInput(recipe) ? InputBox.Text.Trim() : "";
+            if (!NeedsInput(recipe)) { /* nothing to check: this recipe needs no files */ }
+            else if (input.Length == 0) { AddCheck(CheckKind.Pending, recipe.PicksFile ? $"Choose your game file: {recipe.Inputs[0].Label}." : "Choose the folder that contains your game files."); ok = false; }
+            else if (matchError != null) { AddCheck(CheckKind.Fail, matchError); ok = false; }
+            else if (matching) { AddCheck(CheckKind.Pending, matchProgress ?? "Checking your game files…"); ok = false; }
+            else if (matches != null)
+            {
+                foreach (var m in matches) AddCheck(m.Ok ? CheckKind.Ok : CheckKind.Fail, m.Message);
+                ok &= matches.All(m => m.Ok);
+            }
+            else ok = false;
+
+            var output = OutputBox.Text.Trim();
+            var problem = output.Length == 0 ? null : OutputProblem(input, output, recipe.PicksFile);
+            if (output.Length == 0) { AddCheck(CheckKind.Pending, "Choose where the finished files should go."); ok = false; }
+            else if (problem != null) { AddCheck(CheckKind.Fail, problem); ok = false; }
+            else
+            {
+                bool hasFiles = false;
+                try
+                {
+                    hasFiles = Directory.Exists(output) && Directory.EnumerateFileSystemEntries(output)
+                        .Any(p => !Path.GetFileName(p).Equals(ReportWriter.FolderName, StringComparison.OrdinalIgnoreCase));
+                }
+                catch { }
+                if (hasFiles) AddCheck(CheckKind.Warn, "The output folder already has files in it. Files with the same names will be replaced.");
+                else AddCheck(CheckKind.Ok, "Output folder: " + output);
+            }
+
+            var eff = Effective();
+            foreach (var s in recipe.AllSettings())
+            {
+                var err = s.Validate(eff[s.Key]);
+                if (err == null) continue;
+                AddCheck(CheckKind.Fail, $"Setting '{s.Label}' {err}.");
+                ok = false;
+            }
+        }
+
+        RunButton.IsEnabled = ok && !running;
+        if (!running && ok && StatusText.Tag == null) StatusText.Text = "Ready. Click Run.";
+        else if (!running && !ok && StatusText.Tag == null) StatusText.Text = "Fill in the steps above, then click Run.";
+    }
+
+    void AddCheck(CheckKind kind, string text, params Button[] buttons)
+    {
+        var (icon, color) = kind switch
+        {
+            CheckKind.Ok => ("✔", Green),
+            CheckKind.Fail => ("✖", Red),
+            CheckKind.Warn => ("⚠", Amber),
+            _ => ("…", Gray),
+        };
+        var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+        var iconBlock = new TextBlock { Text = icon, Foreground = color, Width = 22, FontWeight = FontWeights.Bold };
+        DockPanel.SetDock(iconBlock, Dock.Left);
+        row.Children.Add(iconBlock);
+        foreach (var b in buttons)
+        {
+            DockPanel.SetDock(b, Dock.Right);
+            b.Margin = new Thickness(6, 0, 0, 0);
+            row.Children.Add(b);
+        }
+        row.Children.Add(new TextBlock
+        {
+            Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center,
+            Foreground = kind == CheckKind.Fail ? Red : Ink,
+        });
+        ChecksPanel.Children.Add(row);
+    }
+
+    static Button MakeButton(string text, RoutedEventHandler onClick)
+    {
+        var b = new Button { Content = text, Padding = new Thickness(10, 2, 10, 2), MinWidth = 0 };
+        b.Click += onClick;
+        return b;
+    }
+
+    // ───────────── Docker ─────────────
+
+    /// <summary>Docker when it's installed, unless the player chose otherwise for this recipe.</summary>
+    bool UsesDirect => recipe is { CanBuildDirect: true } && store.State.For(recipe.Id).Route switch
+    {
+        "direct" => true,
+        "docker" => false,
+        _ => dockerState == DockerStatus.State.NotInstalled,
+    };
+
+    void ChooseRoute(string route)
+    {
+        if (recipe == null) return;
+        store.State.For(recipe.Id).Route = route;
+        store.SaveState();
+        UpdateChecks();
+    }
+
+    async Task CheckDockerAsync()
+    {
+        dockerState = DockerStatus.State.Checking;
+        dockerMsg = "Checking Docker…";
+        UpdateChecks();
+        (dockerState, dockerMsg) = await DockerStatus.CheckAsync();
+        UpdateChecks();
+    }
+
+    async void StartDocker_Click(object sender, RoutedEventArgs e)
+    {
+        dockerStarting = true;
+        dockerState = DockerStatus.State.Checking;
+        dockerMsg = "Starting Docker Desktop… (this can take a minute or two)";
+        UpdateChecks();
+        (dockerState, dockerMsg) = await DockerStatus.StartAsync();
+        dockerStarting = false;
+        UpdateChecks();
+    }
+
+    // ───────────── Run ─────────────
+
+    async void Run_Click(object sender, RoutedEventArgs e)
+    {
+        if (recipe == null || matches == null || running) return;
+        var r = recipe;
+        var inputs = matches;
+        var input = NeedsInput(r) ? Path.GetFullPath(InputBox.Text.Trim()) : "";
+        var output = Path.GetFullPath(OutputBox.Text.Trim());
+        try { Directory.CreateDirectory(output); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Couldn't create the output folder:\n\n" + ex.Message, "Recomp Cook", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        var settings = Effective();
+        bool direct = UsesDirect;
+        if (direct && !DirectDialog.Agreed(r, store) && !DirectDialog.Ask(r, store, this)) return;
+
+        SetRunning(true);
+        LogBox.Clear();
+        while (logQueue.TryDequeue(out _)) { }
+        SetStatus("Starting…", Ink);
+        Progress.Value = 0;
+        Progress.IsIndeterminate = true;
+
+        runCts = new CancellationTokenSource();
+        var runner = new BuildRunner();
+        runner.Line += l => logQueue.Enqueue(l);
+        runner.Phase += p => Dispatcher.InvokeAsync(() => SetStatus(p, Ink));
+        runner.Setup += (done, text) => Dispatcher.InvokeAsync(() =>
+        {
+            Progress.IsIndeterminate = false;
+            Progress.Value = done * 100;
+            SetStatus(text, Ink);
+        });
+        runner.Step += (n, t, text) => Dispatcher.InvokeAsync(() =>
+        {
+            Progress.IsIndeterminate = false;
+            Progress.Value = Math.Clamp((n - 1) * 100.0 / Math.Max(t, 1), 0, 100);
+            SetStatus($"Step {n} of {t}: {text}", Ink);
+        });
+
+        var started = DateTime.Now;
+        int code;
+        try
+        {
+            code = await runner.RunAsync(new RunRequest(r, input, output, settings, inputs, paths.Runner, direct), runCts.Token);
+        }
+        catch (Exception ex)
+        {
+            code = -1;
+            logQueue.Enqueue("ERROR: " + ex.Message);
+        }
+        FlushLog();
+
+        try
+        {
+            lastReportDir = ReportWriter.Write(new RunReport
+            {
+                Recipe = r, InputPath = input, OutputDir = output, Settings = settings, Inputs = inputs,
+                Log = runner.Log, ExitCode = code, Cancelled = runner.Cancelled, Direct = direct, Error = runner.LastError,
+                SourceCommit = runner.SourceCommit, Started = started, Finished = DateTime.Now,
+            }, paths);
+            lastReportRecipe = r.Id;
+        }
+        catch (Exception ex) { AppendLog("Couldn't write the report: " + ex.Message); }
+
+        SetRunning(false);
+        Progress.IsIndeterminate = false;
+        if (runner.Cancelled)
+        {
+            Progress.Value = 0;
+            SetStatus("Cancelled.", Gray);
+        }
+        else if (code == 0)
+        {
+            Progress.Value = 100;
+            SetStatus($"Done! Your files are in {output}", Green);
+            var size = await Cleanup.MeasureAsync(r, direct);
+            if (IsLoaded && KeepDialog.AskDelete(r.Name, size, direct, this))
+            {
+                SetRunning(true);
+                CancelButton.IsEnabled = false;
+                SetStatus("Deleting the build files…", Ink);
+                bool freed = await Cleanup.FreeAsync(r, direct);
+                SetRunning(false);
+                SetStatus($"Done! Your files are in {output}\n"
+                          + (freed ? "The build files were deleted." : "Some build files couldn't be deleted. Another program may still be using them."), Green);
+            }
+        }
+        else
+        {
+            SetStatus((runner.LastError ?? $"The build failed (exit code {code}).")
+                      + "\nClick 'Save bug report' and send the zip file to whoever made this recipe.", Red);
+        }
+        SaveReportButton.IsEnabled = lastReportDir != null;
+        UpdateChecks();
+    }
+
+    void SetStatus(string text, Brush color)
+    {
+        StatusText.Text = text;
+        StatusText.Foreground = color;
+        StatusText.Tag = "set"; // keep this message instead of the default hints
+    }
+
+    void SetRunning(bool value)
+    {
+        running = value;
+        TopPanel.IsEnabled = !value;
+        CancelButton.IsEnabled = value;
+        RunButton.IsEnabled = false;
+        RunButton.Content = value ? "Running…" : "▶  Run";
+    }
+
+    void Cancel_Click(object sender, RoutedEventArgs e)
+    {
+        runCts?.Cancel();
+        CancelButton.IsEnabled = false;
+        SetStatus("Stopping…", Gray);
+    }
+
+    void OpenOutput_Click(object sender, RoutedEventArgs e)
+    {
+        var dir = OutputBox.Text.Trim();
+        if (Directory.Exists(dir)) Process.Start("explorer.exe", $"\"{dir}\"");
+        else MessageBox.Show(this, "The output folder doesn't exist yet.", "Recomp Cook");
+    }
+
+    void SaveReport_Click(object sender, RoutedEventArgs e)
+    {
+        if (lastReportDir == null) return;
+        try
+        {
+            var zip = ReportWriter.ZipToDesktop(lastReportDir, lastReportRecipe ?? "recipe");
+            Process.Start("explorer.exe", $"/select,\"{zip}\"");
+            MessageBox.Show(this, $"Saved the bug report to your Desktop:\n\n{Path.GetFileName(zip)}\n\nSend this file to whoever made the recipe.",
+                "Recomp Cook", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Couldn't save the report:\n\n" + ex.Message, "Recomp Cook", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    // ───────────── Log ─────────────
+
+    void AppendLog(string line) => logQueue.Enqueue(line);
+
+    void FlushLog()
+    {
+        if (logQueue.IsEmpty) return;
+        var sb = new StringBuilder();
+        while (logQueue.TryDequeue(out var l)) sb.Append(l).Append('\n');
+        LogBox.AppendText(sb.ToString());
+        if (LogBox.Text.Length > 600_000) LogBox.Text = LogBox.Text[^300_000..]; // full log is in the report
+        LogBox.ScrollToEnd();
+    }
+
+    // ───────────── Drag & drop ─────────────
+
+    static string? SinglePath(DragEventArgs e) =>
+        e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } a ? a[0] : null;
+
+    void Window_DragOver(object sender, DragEventArgs e)
+    {
+        var p = SinglePath(e);
+        bool ok = !running && p != null && RecipeStore.LooksLikeRecipe(p);
+        e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
+        DropOverlay.Visibility = ok ? Visibility.Visible : Visibility.Collapsed;
+        e.Handled = true;
+    }
+
+    void Window_DragLeave(object sender, DragEventArgs e) => DropOverlay.Visibility = Visibility.Collapsed;
+
+    async void Window_Drop(object sender, DragEventArgs e)
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+        var p = SinglePath(e);
+        if (running || p == null || !RecipeStore.LooksLikeRecipe(p)) return;
+        await ImportRecipeAsync(p);
+    }
+
+    /// <summary>The game file box takes a file when the recipe asks for one; otherwise both boxes take a folder.</summary>
+    bool CanDropPath(object box, string? p) =>
+        p != null && (box == InputBox && recipe is { PicksFile: true }
+            ? File.Exists(p) && !RecipeStore.LooksLikeRecipe(p)
+            : Directory.Exists(p));
+
+    void PathBox_PreviewDragOver(object sender, DragEventArgs e)
+    {
+        if (!CanDropPath(sender, SinglePath(e))) return;
+        e.Effects = DragDropEffects.Copy;
+        e.Handled = true;
+        DropOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    void PathBox_PreviewDrop(object sender, DragEventArgs e)
+    {
+        var p = SinglePath(e);
+        if (!CanDropPath(sender, p)) return;
+        ((TextBox)sender).Text = p;
+        e.Handled = true;
+    }
+
+    // ───────────── Closing ─────────────
+
+    void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (!running || recipe == null) return;
+        if (MessageBox.Show(this, "A build is still running. Stop it and close?", "Recomp Cook",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        {
+            e.Cancel = true;
+            return;
+        }
+        runCts?.Cancel();
+        BuildRunner.KillContainer(recipe.ContainerName);
+    }
+}

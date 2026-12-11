@@ -1,0 +1,18 @@
+bin/
+obj/
+dist/
+RecompCook-data/
+RecompBuilder-data/
+*.user
+.vs/
+# Local test game files: never commit or package these
+ROM/
+# Players' bug reports: they contain folder paths from their PCs
+logs/
+_recomp-report/
+# Game dumps and anything built from them, wherever they end up
+*.iso
+*.chd
+*.cue
+*.bin
+*.elf

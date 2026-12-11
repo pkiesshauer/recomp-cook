@@ -1,0 +1,27 @@
+<Window x:Class="RecompCook.DirectDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Recomp Cook" Width="560" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" Background="White" FontFamily="Segoe UI" FontSize="13">
+    <StackPanel Margin="22,18,22,20">
+        <TextBlock Text="Build without Docker?" FontSize="18" FontWeight="SemiBold" Foreground="#111827"/>
+        <TextBlock x:Name="IntroText" TextWrapping="Wrap" Margin="0,10,0,0"/>
+        <Border x:Name="ToolsBox" BorderBrush="#E2E5EA" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,10,0,0">
+            <Grid x:Name="ToolsGrid">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+            </Grid>
+        </Border>
+        <TextBlock x:Name="PlaceText" TextWrapping="Wrap" Margin="0,10,0,0"/>
+        <Border Background="#FFFBEB" BorderBrush="#FCD34D" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,12,0,0">
+            <TextBlock x:Name="TrustText" TextWrapping="Wrap" Foreground="#78350F"/>
+        </Border>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+            <Button Content="Cancel" Padding="14,8" Margin="0,0,10,0" IsCancel="True"/>
+            <Button x:Name="GoButton" Style="{StaticResource PrimaryButton}" FontSize="13" Padding="18,8" Click="Go_Click"/>
+        </StackPanel>
+    </StackPanel>
+</Window>
