@@ -23,7 +23,7 @@
       "label": "Game file",
       "description": "Your own dump of the game.",
       "match": ["*.z64"],                 // file-name globs; use "**/name" to search subfolders by path
-      "variants": [                       // leave out to accept any matching file
+      "variants": [                       // the exact files it accepts; a wrong file is refused before the build
         { "label": "US 1.0", "sha1": "0000000000000000000000000000000000000000", "set": { "GAME_REGION": "us" } }
       ]
     }

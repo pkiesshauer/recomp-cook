@@ -4,7 +4,7 @@
   "schemaVersion": 1,
   "id": "sample-hello",
   "name": "Sample: Hello Recomp",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "A test recipe. Put any .txt file in the input folder; it builds hello.exe that prints your text.",
   "tested": "2026-12-11",
   "direct": ["llvm-mingw"],
@@ -13,7 +13,8 @@
       "id": "message",
       "label": "Text file",
       "description": "Any .txt file with some text in it.",
-      "match": ["*.txt"]
+      "match": ["*.txt"],
+      "anyFile": true
     }
   ],
   "settings": [

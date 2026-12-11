@@ -19,6 +19,8 @@ public sealed class MatchedInput
     public InputVariant? Variant { get; init; }
     public bool Ok { get; init; }
     public string Message { get; init; } = "";
+    /// <summary>Technical detail for the command line, such as the hashes of rejected files.</summary>
+    public string? Detail { get; init; }
     public IReadOnlyDictionary<string, string> Hashes { get; init; } = new Dictionary<string, string>();
     public string? ContainerPath => RelPath == null ? null : "/input/" + RelPath.Replace('\\', '/');
 }
@@ -115,15 +117,18 @@ public static class InputMatcher
                     };
                     break;
                 }
-                tried.Add($"{c.Rel} (SHA-1 {h["sha1"][..12]}…)");
+                tried.Add($"{c.Rel} (SHA-1 {h["sha1"]})");
             }
+            var which = tried.Count == 1
+                ? $"{Path.GetFileName(candidates[0].Rel)} isn't"
+                : $"None of the {tried.Count} files that could be it is";
             results.Add(found ?? new MatchedInput
             {
                 Spec = spec,
                 Ok = false,
-                Message = $"{spec.Label}: found {tried.Count} matching file(s), but none is a supported version. "
-                          + $"Supported: {string.Join(", ", spec.Variants.Select(v => v.Label))}. "
-                          + $"Checked: {string.Join("; ", tried.Take(3))}",
+                Message = $"{spec.Label}: {which} the right version. It has to be: {string.Join(" or ", spec.Variants.Select(v => v.Label))}. "
+                          + "Other regions, and changed or damaged copies, don't work.",
+                Detail = "Checked: " + string.Join("; ", tried.Take(5)),
             });
         }
         return results;

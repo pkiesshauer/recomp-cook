@@ -52,15 +52,18 @@ Leave `inputs` empty (`[]`) for a recipe that builds a tool from source alone, s
   "description": "Your own dump, .z64 format.",
   "match": ["*.z64", "**/baserom*"], // no '/' = match file name anywhere; with '/' = match the relative path
   "required": true,
-  "variants": [                       // optional: accept only these exact files
+  "variants": [                       // the exact files it accepts
     { "label": "US 1.0", "sha1": "…", "set": { "GAME_REGION": "us" } }
   ]
+  // or, instead of variants: "anyFile": true
 }
 ```
 
 - The app searches the whole input folder, including subfolders.
 - For a game that is one file, such as a PS2 `.iso`, add `"pick": "file"`: the player then picks the file itself instead of a folder, and only that file is mounted, at `/input/<file name>`. It must be the only input. The default is `"pick": "folder"`, which PS1 discs need (`.cue` plus `.bin`). App versions before 0.2.0 ignore `pick` and ask for a folder, so `match` still has to find the right file.
-- With `variants`, a file is accepted only if a hash matches (`sha1`, `md5` and/or `sha256`). A wrong version gets a plain error before anything is built.
+- Every input needs `variants` or `"anyFile": true` (since app 0.6.1; the app refuses the recipe otherwise). With `variants`, a file is accepted only if a hash matches (`sha1`, `md5` and/or `sha256`). A wrong file gets a plain error before anything is built, naming the versions it has to be; the command line also prints the hashes it found. Use the label to say which version, such as `USA (SLUS-21662)`.
+- A recipe for one game always lists its file under `variants`, so a player can't use another disc by accident. `"anyFile": true` is for recipes that take any file of a kind, such as the generic PS1 recipe or `sample-hello`.
+- For a disc in several files (`.cue` plus `.bin`), the `.cue` is a small text file that depends on file names. Hash the `.bin` with the game data, as an input of its own if needed.
 - `set` fixes setting values when that variant is found. The control is locked and labelled "Set automatically from your game file".
 - Inside the container the file is at `$INPUT_<ID>`, for example `/input/sub/game.z64`. Use `input_path <id>` to read it.
 - `$INPUT_<ID>_HOST` holds the file's real path on the player's PC (for example `D:\Games\Foo\Foo.cue`). It's useful when the built program has to find the file later, and should never be used to read it.

@@ -65,6 +65,10 @@ public static class RecipeLoader
             if (i.Pick is not ("folder" or "file")) e.Add($"input '{i.Id}': pick must be folder or file.");
             if (i.Pick == "file" && r.Inputs.Count > 1) e.Add($"input '{i.Id}': pick \"file\" only works when it is the only input.");
             if (string.IsNullOrWhiteSpace(i.Label)) i.Label = i.Id;
+            if (i.Variants.Count == 0 && !i.AnyFile)
+                e.Add($"input '{i.Id}' would accept any file: list the exact versions it takes under \"variants\", each with a hash, or set \"anyFile\": true if any file is fine.");
+            if (i.Variants.Count > 0 && i.AnyFile)
+                e.Add($"input '{i.Id}' has both \"variants\" and \"anyFile\": keep one.");
             foreach (var v in i.Variants)
             {
                 if (!v.Algorithms().Any()) e.Add($"input '{i.Id}' variant '{v.Label}' has no sha1/md5/sha256.");

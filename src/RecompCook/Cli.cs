@@ -126,7 +126,11 @@ public static class Cli
             if (InputMatcher.PathProblem(r, input) is { } problem) { Console.Error.WriteLine($"{problem} ({input})"); return 2; }
             Console.WriteLine("Inputs:");
             matches = await InputMatcher.MatchAsync(r, input, new LineProgress(), CancellationToken.None);
-            foreach (var m in matches) Console.WriteLine($"  [{(m.Ok ? "ok" : "!!")}] {m.Message}");
+            foreach (var m in matches)
+            {
+                Console.WriteLine($"  [{(m.Ok ? "ok" : "!!")}] {m.Message}");
+                if (m.Detail != null) Console.WriteLine("       " + m.Detail);
+            }
             if (matches.Any(m => !m.Ok)) return 4;
         }
 

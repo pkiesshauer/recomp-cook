@@ -77,6 +77,8 @@ public sealed class InputSpec
         .Select(n => n.Contains('.') ? "*" + n[n.LastIndexOf('.')..] : n)
         .Distinct(StringComparer.OrdinalIgnoreCase);
     public List<InputVariant> Variants { get; set; } = new();
+    /// <summary>Accept any matching file. Without it an input must list its exact versions in Variants.</summary>
+    public bool AnyFile { get; set; }
 }
 
 public sealed class InputVariant
