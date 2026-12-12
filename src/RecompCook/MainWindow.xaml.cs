@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     readonly DispatcherTimer logTimer, inputDebounce;
     readonly Dictionary<string, Control> settingControls = new();
     readonly Dictionary<string, TextBlock> settingHints = new();
+    readonly Dictionary<InputSpec, (FrameworkElement Row, TextBox Box)> extraInputs = new();
 
     Recipe? recipe;
     Dictionary<string, string> stored = new();
@@ -133,6 +134,7 @@ public partial class MainWindow : Window
         var inputRow = NeedsInput(r) ? Visibility.Visible : Visibility.Collapsed;
         InputLabel.Visibility = InputBox.Visibility = InputBrowseButton.Visibility = inputRow;
         InputLabel.Text = r.PicksFile ? "Your game file" : "Your game files";
+        BuildExtraInputs(r);
 
         stored = SettingsFile.Load(paths, r.Id);
         BuildSettingsUI();
@@ -343,7 +345,10 @@ public partial class MainWindow : Window
         if (recipe == null) return;
         stored[key] = value;
         try { SettingsFile.Save(paths, recipe, stored); } catch { /* not fatal */ }
-        UpdateChecks();
+        ShowExtraInputs();
+        // An input that depends on this setting is needed, or not needed, now.
+        if (recipe.Inputs.Any(i => i.When?.ContainsKey(key) == true)) RevalidateInputs();
+        else UpdateChecks();
     }
 
     /// <summary>Shows values chosen automatically from the recognized game file and locks those controls.</summary>
@@ -370,6 +375,59 @@ public partial class MainWindow : Window
     }
 
     // ───────────── Folders & input checking ─────────────
+
+    /// <summary>A row for each further file the recipe asks for, such as a second disc.</summary>
+    void BuildExtraInputs(Recipe r)
+    {
+        ExtraInputsPanel.Children.Clear();
+        extraInputs.Clear();
+        foreach (var spec in r.ExtraFiles)
+        {
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var label = new TextBlock { Text = spec.Label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 10, 0) };
+            var box = new TextBox { Margin = new Thickness(0, 3, 8, 3), ToolTip = string.IsNullOrWhiteSpace(spec.Description) ? null : spec.Description };
+            loading = true;
+            box.Text = store.State.For(r.Id).Files.TryGetValue(spec.Id, out var saved) ? saved : "";
+            loading = false;
+            box.TextChanged += (_, _) =>
+            {
+                if (loading || recipe == null) return;
+                store.State.For(recipe.Id).Files[spec.Id] = box.Text.Trim();
+                store.SaveState();
+                inputDebounce.Stop();
+                inputDebounce.Start();
+            };
+            var browse = new Button { Content = "Browse…", Margin = new Thickness(0, 3, 0, 3) };
+            browse.Click += (_, _) =>
+            {
+                if (PickFile(spec, box.Text.Length > 0 ? box.Text : InputBox.Text) is not { } p) return;
+                box.Text = p;
+                inputDebounce.Stop();
+                RevalidateInputs();
+            };
+            Grid.SetColumn(box, 1);
+            Grid.SetColumn(browse, 2);
+            grid.Children.Add(label);
+            grid.Children.Add(box);
+            grid.Children.Add(browse);
+            ExtraInputsPanel.Children.Add(grid);
+            extraInputs[spec] = (grid, box);
+        }
+        ShowExtraInputs();
+    }
+
+    /// <summary>A file only some settings need (its "when") is shown only with those settings.</summary>
+    void ShowExtraInputs()
+    {
+        var eff = Effective();
+        foreach (var (spec, (row, _)) in extraInputs)
+            row.Visibility = spec.AppliesTo(eff) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    Dictionary<string, string> PickedFiles() => extraInputs.ToDictionary(kv => kv.Key.Id, kv => kv.Value.Box.Text.Trim());
 
     void InputBox_TextChanged(object sender, TextChangedEventArgs e)
     {
@@ -469,9 +527,21 @@ public partial class MainWindow : Window
                 matchProgress = m;
                 UpdateChecks();
             });
-            var result = await Task.Run(() => InputMatcher.MatchAsync(r, path, progress, cts.Token));
+            var picked = PickedFiles();
+            var eff = Effective();
+            var result = await Task.Run(() => InputMatcher.MatchAsync(r, path, picked, eff, progress, cts.Token));
             if (cts.IsCancellationRequested) return;
             matches = result;
+            // A further file found next to the game file fills its empty row, so the player sees which one is used.
+            foreach (var m in result.Where(m => m.FullPath != null && m.Spec != r.Inputs[0]))
+                if (extraInputs.TryGetValue(m.Spec, out var row) && row.Box.Text.Trim().Length == 0)
+                {
+                    loading = true;
+                    row.Box.Text = m.FullPath!;
+                    loading = false;
+                    store.State.For(r.Id).Files[m.Spec.Id] = m.FullPath!;
+                    store.SaveState();
+                }
             foreach (var m in result)
                 foreach (var kv in m.Variant?.Set ?? new())
                     locked[kv.Key] = kv.Value;
@@ -551,7 +621,7 @@ public partial class MainWindow : Window
             else if (matching) { AddCheck(CheckKind.Pending, matchProgress ?? "Checking your game files…"); ok = false; }
             else if (matches != null)
             {
-                foreach (var m in matches) AddCheck(m.Ok ? CheckKind.Ok : CheckKind.Fail, m.Message);
+                foreach (var m in matches.Where(m => !m.Skipped)) AddCheck(m.Ok ? CheckKind.Ok : CheckKind.Fail, m.Message);
                 ok &= matches.All(m => m.Ok);
             }
             else ok = false;

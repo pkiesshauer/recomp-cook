@@ -2,6 +2,14 @@
 
 Each section is one release; the newest is at the top. A release's text on GitHub is its section here.
 
+## 0.8.0
+
+- **More than one file to pick.** After the game file, a recipe can ask for further files, each with its own row and **Browse…** button under Files and folders (`"pick": "file"` on a further input). If the row is left empty, the file is still looked for next to the game file, and the row then shows the file that was found.
+- **Files that depend on a setting.** An input with `"when": {"SETTING": "value"}` is used only while that setting has that value. Its row is shown only then. While it is shown, a required file has to be chosen before **Run** is possible; otherwise it isn't asked for or checked at all.
+- On the command line, such a file is given with `--input-<id> <file>`, for example `--input-jpdisc D:\Games\musou.iso`.
+- With Docker, a file picked this way is shared with the build on its own, in a folder named after its input.
+- Recipes that use these need this version. The update button installs it together with such a recipe.
+
 ## 0.7.0
 
 - **Updates.** A recipe can name the GitHub repository it is released from (`"updates": "owner/name"` in recipe.json). When the app starts, it checks that repository's latest release, and shows **Update available** with an **Update** button when it is newer.

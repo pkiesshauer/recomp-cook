@@ -103,7 +103,9 @@ public static class LauncherMode
             if (input == null) return Fail(2, "Choose your copy of the game first.");
             input = Path.GetFullPath(input);
             if (InputMatcher.PathProblem(r, input) is { } problem) return WrongInput(r, problem);
-            matches = await InputMatcher.MatchAsync(r, input, new Texts(), CancellationToken.None);
+            var chosen = SettingsFile.Load(paths, r.Id);
+            foreach (var kv in sets) chosen[kv.Key] = kv.Value;
+            matches = await InputMatcher.MatchAsync(r, input, null, SettingsFile.Effective(r, chosen, new Dictionary<string, string>()), new Texts(), CancellationToken.None);
             var wrong = matches.FirstOrDefault(m => !m.Ok);
             if (wrong != null) return WrongInput(r, wrong.Message, wrong.Spec.Id);
         }

@@ -22,6 +22,8 @@ public sealed class MatchedInput
     /// <summary>Technical detail for the command line, such as the hashes of rejected files.</summary>
     public string? Detail { get; init; }
     public IReadOnlyDictionary<string, string> Hashes { get; init; } = new Dictionary<string, string>();
+    /// <summary>Not used with the current settings (its "when" doesn't hold): nothing to show or pass on.</summary>
+    public bool Skipped { get; init; }
     public string? ContainerPath => RelPath == null ? null : "/input/" + RelPath.Replace('\\', '/');
 }
 
@@ -76,21 +78,37 @@ public static class InputMatcher
         return File.Exists(path) ? "Choose the folder your game files are in, not a single file." : "That game files folder doesn't exist.";
     }
 
-    /// <summary><paramref name="path"/> is a folder to search, or the file itself when the recipe picks a file.</summary>
+    /// <summary><paramref name="path"/> is a folder to search, or the file itself when the recipe picks a file.
+    /// <paramref name="picked"/>: files the player chose for further inputs, by id; an input without one is looked
+    /// for next to the game file. <paramref name="settings"/> decide which inputs are used (their "when").</summary>
     public static async Task<List<MatchedInput>> MatchAsync(
-        Recipe recipe, string path, IProgress<string>? progress, CancellationToken ct)
+        Recipe recipe, string path, IReadOnlyDictionary<string, string>? picked, IReadOnlyDictionary<string, string>? settings,
+        IProgress<string>? progress, CancellationToken ct)
     {
         progress?.Report("Looking at your game files…");
         var files = new List<(string Full, string Rel)>();
         var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+        string? PickedFor(InputSpec spec)
+        {
+            if (!recipe.PicksFile) return null;
+            if (spec == recipe.Inputs[0]) return Path.GetFullPath(path);
+            return spec.Pick == "file" && picked != null && picked.TryGetValue(spec.Id, out var p) && !string.IsNullOrWhiteSpace(p)
+                ? Path.GetFullPath(p.Trim()) : null;
+        }
+        var pickedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (recipe.PicksFile)
         {
-            files.Add((path, Path.GetFileName(path)));
-            // Optional extra inputs (such as a second disc) are looked for next to the picked file.
+            files.Add((Path.GetFullPath(path), Path.GetFileName(path)));
+            pickedFiles.Add(Path.GetFullPath(path));
+            // A further input picked on its own is shared in a folder named after it, so names can't collide.
+            foreach (var spec in recipe.ExtraFiles)
+                if (PickedFor(spec) is { } p && File.Exists(p) && pickedFiles.Add(p))
+                    files.Add((p, spec.Id + "/" + Path.GetFileName(p)));
+            // Inputs without a picked file (such as a second disc) are looked for next to the game file.
             if (recipe.Inputs.Count > 1 && Path.GetDirectoryName(Path.GetFullPath(path)) is { } dir)
                 foreach (var f in Directory.EnumerateFiles(dir))
-                    if (!string.Equals(Path.GetFullPath(f), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
-                        files.Add((f, Path.GetFileName(f)));
+                    if (!pickedFiles.Contains(Path.GetFullPath(f)))
+                        files.Add((Path.GetFullPath(f), Path.GetFileName(f)));
         }
         else foreach (var f in Directory.EnumerateFiles(path, "*", opts))
         {
@@ -104,14 +122,26 @@ public static class InputMatcher
 
         foreach (var spec in recipe.Inputs)
         {
+            if (!spec.AppliesTo(settings))
+            {
+                results.Add(new MatchedInput { Spec = spec, Ok = true, Skipped = true, Message = $"{spec.Label}: not used with these settings." });
+                continue;
+            }
+            var mine = PickedFor(spec);
+            if (mine != null && !File.Exists(mine))
+            {
+                results.Add(new MatchedInput { Spec = spec, Ok = false, Message = $"{spec.Label}: the file you chose doesn't exist ({mine})." });
+                continue;
+            }
+            // What the player sees: the name of a picked file, or the path found in a folder.
+            string Shown(string rel) => mine != null ? Path.GetFileName(rel) : rel;
             var patterns = spec.Match.Select(m => (Glob: m.Replace('\\', '/'), Rx: Glob.ToRegex(m))).ToList();
             // Earlier patterns win (e.g. "*.cue" before "*.bin"), then shallower, then by name.
             int Rank((string Full, string Rel) f) => patterns.FindIndex(p => p.Rx.IsMatch(p.Glob.Contains('/') ? f.Rel : Path.GetFileName(f.Full)));
-            // A picked file is the first input, and only that.
-            bool first = recipe.PicksFile && spec == recipe.Inputs[0];
+            // A picked file is for its own input only; an input without one looks at the files next to the game file.
             var candidates = files
                 .Where(f => !used.Contains(f.Full))
-                .Where(f => recipe.PicksFile ? first == (f.Full == path) : true)
+                .Where(f => !recipe.PicksFile || (mine != null ? string.Equals(f.Full, mine, StringComparison.OrdinalIgnoreCase) : !pickedFiles.Contains(f.Full)))
                 .Where(f => Rank(f) >= 0)
                 .OrderBy(Rank)
                 .ThenBy(f => f.Rel.Count(c => c == '/'))
@@ -124,9 +154,9 @@ public static class InputMatcher
                 {
                     Spec = spec,
                     Ok = !spec.Required,
-                    Message = spec.Required
-                        ? $"{spec.Label}: no matching file found (looking for {string.Join(", ", spec.Match)})."
-                        : $"{spec.Label}: not provided (optional).",
+                    Message = !spec.Required ? $"{spec.Label}: not provided (optional)."
+                        : spec.Pick == "file" && spec != recipe.Inputs[0] ? $"Choose your {spec.Label} ({string.Join(", ", spec.FileTypes)})."
+                        : $"{spec.Label}: no matching file found (looking for {string.Join(", ", spec.Match)}).",
                 });
                 continue;
             }
@@ -139,7 +169,7 @@ public static class InputMatcher
                 results.Add(new MatchedInput
                 {
                     Spec = spec, FullPath = c.Full, RelPath = c.Rel, Ok = true, Hashes = h,
-                    Message = $"{spec.Label}: {c.Rel}" + (candidates.Count > 1 ? $" (first of {candidates.Count} matching files)" : ""),
+                    Message = $"{spec.Label}: {Shown(c.Rel)}" + (candidates.Count > 1 ? $" (first of {candidates.Count} matching files)" : ""),
                 });
                 continue;
             }
@@ -157,11 +187,11 @@ public static class InputMatcher
                     found = new MatchedInput
                     {
                         Spec = spec, FullPath = c.Full, RelPath = c.Rel, Variant = v, Ok = true, Hashes = h,
-                        Message = $"{spec.Label}: {c.Rel}, recognized as {v.Label}",
+                        Message = $"{spec.Label}: {Shown(c.Rel)}, recognized as {v.Label}",
                     };
                     break;
                 }
-                tried.Add($"{c.Rel} (SHA-1 {h["sha1"]})");
+                tried.Add($"{Shown(c.Rel)} (SHA-1 {h["sha1"]})");
             }
             if (found == null && !spec.Required)
             {

@@ -64,8 +64,12 @@ public static class RecipeLoader
             if (!ids.Add(i.Id)) e.Add($"input '{i.Id}' is defined twice.");
             if (i.Match.Count == 0) e.Add($"input '{i.Id}' needs at least one 'match' pattern.");
             if (i.Pick is not ("folder" or "file")) e.Add($"input '{i.Id}': pick must be folder or file.");
-            if (i.Pick == "file" && (i != r.Inputs[0] || r.Inputs.Skip(1).Any(x => x.Required)))
-                e.Add($"input '{i.Id}': pick \"file\" only works for the first input, with every other input optional (those are looked for next to the picked file).");
+            if (i.Pick == "file" && i != r.Inputs[0] && r.Inputs[0].Pick != "file")
+                e.Add($"input '{i.Id}': pick \"file\" works for further inputs only when the first input is picked as a file too.");
+            if (r.Inputs[0].Pick == "file" && i != r.Inputs[0] && i.Required && i.Pick != "file")
+                e.Add($"input '{i.Id}': with a picked game file, further inputs must be optional (looked for next to it) or picked as files too.");
+            foreach (var key in (i.When ?? new()).Keys)
+                if (!r.Settings.Any(s => s.Key == key)) e.Add($"input '{i.Id}': \"when\" names unknown setting '{key}'.");
             if (string.IsNullOrWhiteSpace(i.Label)) i.Label = i.Id;
             if (i.Variants.Count == 0 && !i.AnyFile)
                 e.Add($"input '{i.Id}' would accept any file: list the exact versions it takes under \"variants\", each with a hash, or set \"anyFile\": true if any file is fine.");

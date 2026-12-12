@@ -47,7 +47,9 @@ public sealed class Recipe
 
     /// <summary>The player picks one file (a disc image) instead of a folder to search.
     /// Further inputs must be optional: they are looked for in the same folder as that file.</summary>
-    [JsonIgnore] public bool PicksFile => Inputs.Count >= 1 && Inputs[0].Pick == "file" && Inputs.Skip(1).All(i => !i.Required);
+    [JsonIgnore] public bool PicksFile => Inputs.Count >= 1 && Inputs[0].Pick == "file" && Inputs.Skip(1).All(i => !i.Required || i.Pick == "file");
+    /// <summary>Further inputs the player picks one by one, each in its own row, after the first.</summary>
+    [JsonIgnore] public IEnumerable<InputSpec> ExtraFiles => PicksFile ? Inputs.Skip(1).Where(i => i.Pick == "file") : Enumerable.Empty<InputSpec>();
     [JsonIgnore] public string Dir { get; set; } = "";
     [JsonIgnore] public bool IsLinked { get; set; }
     [JsonIgnore] public string ImageTag => $"recomp-{Id}:{Version}".ToLowerInvariant();
@@ -84,6 +86,11 @@ public sealed class InputSpec
     public List<InputVariant> Variants { get; set; } = new();
     /// <summary>Accept any matching file. Without it an input must list its exact versions in Variants.</summary>
     public bool AnyFile { get; set; }
+    /// <summary>Settings this input depends on, such as {"JAPANESE_VOICES": "true"}: otherwise it isn't used at all.</summary>
+    public Dictionary<string, string>? When { get; set; }
+
+    public bool AppliesTo(IReadOnlyDictionary<string, string>? settings) =>
+        When == null || settings == null || When.All(kv => settings.TryGetValue(kv.Key, out var v) && string.Equals(v, kv.Value, StringComparison.OrdinalIgnoreCase));
 }
 
 public sealed class InputVariant
@@ -191,6 +198,8 @@ public sealed class AppState
 public sealed class RecipeState
 {
     public string? Input { get; set; }
+    /// <summary>Files picked for the further inputs, by input id.</summary>
+    public Dictionary<string, string> Files { get; set; } = new();
     public string? Output { get; set; }
     /// <summary>"docker" or "direct" when the player chose one; otherwise Docker when it's there.</summary>
     public string? Route { get; set; }

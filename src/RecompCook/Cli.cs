@@ -17,7 +17,7 @@ public static class Cli
     [DllImport("kernel32.dll")] static extern bool AttachConsole(int pid);
 
     const string Usage =
-        "Usage: RecompCook.exe --run <recipe id | recipe folder | file.recipe> [--input <folder or file>] --output <dir> [--set KEY=VALUE]... [--check] [--direct | --docker] [--free-space] [--launcher]";
+        "Usage: RecompCook.exe --run <recipe id | recipe folder | file.recipe> [--input <folder or file>] [--input-<id> <file>]... --output <dir> [--set KEY=VALUE]... [--check] [--direct | --docker] [--free-space] [--launcher]";
 
     sealed class LineProgress : IProgress<string>
     {
@@ -33,6 +33,7 @@ public static class Cli
         bool checkOnly = false, launcher = false, freeSpace = false;
         bool? route = null; // true: without Docker
         var sets = new Dictionary<string, string>();
+        var files = new Dictionary<string, string>(); // --input-<id> <file>: further inputs picked as files
         try
         {
             for (int i = 1; i < args.Length; i++)
@@ -46,6 +47,9 @@ public static class Cli
                     case "--direct": route = true; break;
                     case "--docker": route = false; break;
                     case "--free-space": freeSpace = true; break;
+                    case var a when a.StartsWith("--input-") && a.Length > 8:
+                        files[a[8..]] = args[++i];
+                        break;
                     case "--set":
                         var kv = args[++i];
                         int eq = kv.IndexOf('=');
@@ -125,8 +129,10 @@ public static class Cli
             input = Path.GetFullPath(input);
             if (InputMatcher.PathProblem(r, input) is { } problem) { Console.Error.WriteLine($"{problem} ({input})"); return 2; }
             Console.WriteLine("Inputs:");
-            matches = await InputMatcher.MatchAsync(r, input, new LineProgress(), CancellationToken.None);
-            foreach (var m in matches)
+            var chosen = SettingsFile.Load(paths, r.Id);
+            foreach (var kv in sets) chosen[kv.Key] = kv.Value;
+            matches = await InputMatcher.MatchAsync(r, input, files, SettingsFile.Effective(r, chosen, new Dictionary<string, string>()), new LineProgress(), CancellationToken.None);
+            foreach (var m in matches.Where(m => !m.Skipped))
             {
                 Console.WriteLine($"  [{(m.Ok ? "ok" : "!!")}] {m.Message}");
                 if (m.Detail != null) Console.WriteLine("       " + m.Detail);

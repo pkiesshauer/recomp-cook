@@ -24,7 +24,8 @@ $json = ((Get-Content "$Recipe\recipe.json" -Encoding UTF8) -notmatch '^\s*//') 
 $r = $json | ConvertFrom-Json
 # The first input is picked as a file; any others must be optional, and Recomp Cook looks for them next to it.
 $extra = @($r.inputs | Select-Object -Skip 1)
-if ($r.inputs[0].pick -ne 'file' -or @($extra | Where-Object { $_.required -ne $false }).Count -gt 0) { throw 'Only recipes whose first input is picked as a file, with any others optional, are supported so far.' }
+# Quiver passes only the first file. Others are found next to it when the build looks for them there.
+if ($r.inputs[0].pick -ne 'file' -or @($extra | Where-Object { $_.required -ne $false -and $_.pick -ne 'file' }).Count -gt 0) { throw 'Only recipes whose first input is picked as a file, with any others optional or picked as files, are supported so far.' }
 $in = $r.inputs[0]
 $file = "$($r.id)-$($r.version).recipe"
 
@@ -34,7 +35,7 @@ $program = "$GameFolder/$($m.start.program[0])"
 $m.start.program = @($program)
 $types = @($in.match | ForEach-Object { [IO.Path]::GetExtension($_).TrimStart('.') } | Where-Object { $_ } | Select-Object -Unique)
 $help = $in.description
-foreach ($x in $extra) { $help += " Optional, in the same folder: $($x.label)." }
+foreach ($x in @($extra | Where-Object { -not $_.when })) { $help += " Optional, in the same folder: $($x.label)." }
 $m | Add-Member inputs @(@{ id = 'game'; label = $in.label; help = $help; formats = @(@{ type = 'file'; extensions = $types }) })
 $m | Add-Member prepare ([ordered]@{
     program = @('RecompCook.exe')

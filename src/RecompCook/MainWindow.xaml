@@ -60,6 +60,7 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <TextBlock Grid.ColumnSpan="3" Text="2. Files and folders" Style="{StaticResource CardTitle}"/>
 
@@ -70,12 +71,14 @@
                                      PreviewDrop="PathBox_PreviewDrop"/>
                             <Button x:Name="InputBrowseButton" Grid.Row="1" Grid.Column="2" Content="Browse…" Margin="0,3" Click="BrowseInput_Click"/>
 
-                            <TextBlock Grid.Row="2" Text="Put the result in" VerticalAlignment="Center"/>
-                            <TextBox x:Name="OutputBox" Grid.Row="2" Grid.Column="1" Margin="0,3,8,3"
+                            <StackPanel x:Name="ExtraInputsPanel" Grid.Row="2" Grid.ColumnSpan="3"/>
+
+                            <TextBlock Grid.Row="3" Text="Put the result in" VerticalAlignment="Center"/>
+                            <TextBox x:Name="OutputBox" Grid.Row="3" Grid.Column="1" Margin="0,3,8,3"
                                      TextChanged="OutputBox_TextChanged" AllowDrop="True"
                                      PreviewDragOver="PathBox_PreviewDragOver" PreviewDragEnter="PathBox_PreviewDragOver"
                                      PreviewDrop="PathBox_PreviewDrop"/>
-                            <Button Grid.Row="2" Grid.Column="2" Content="Browse…" Margin="0,3" Click="BrowseOutput_Click"/>
+                            <Button Grid.Row="3" Grid.Column="2" Content="Browse…" Margin="0,3" Click="BrowseOutput_Click"/>
                         </Grid>
                     </Border>
 
