@@ -41,6 +41,7 @@ public static class RecipeLoader
         if (!File.Exists(Path.Combine(r.Dir, "Dockerfile"))) e.Add("Dockerfile is missing.");
         if (!File.Exists(Path.Combine(r.Dir, "build.sh"))) e.Add("build.sh is missing.");
         if (r.HasRepo && string.IsNullOrWhiteSpace(r.Source.Commit)) e.Add("source.commit must be set when source.repo is.");
+        if (r.Updates != null && !Updater.IsRepo(r.Updates)) e.Add("updates must be a GitHub repository as owner/name.");
 
         var keys = new HashSet<string>();
         foreach (var s in r.Settings)
@@ -197,6 +198,32 @@ public sealed class RecipeStore
         {
             try { Directory.Delete(tmp, true); } catch { }
         }
+    }
+
+    /// <summary>Adds the .recipe files next to the app that are new or newer than the installed ones,
+    /// so unzipping a release and starting the app is enough. Returns the ids it added.</summary>
+    public List<string> ImportBesideApp(string appDir)
+    {
+        var added = new List<string>();
+        foreach (var file in Directory.GetFiles(appDir, "*.recipe"))
+        {
+            try
+            {
+                Recipe? peek;
+                using (var zip = ZipFile.OpenRead(file))
+                {
+                    var entry = zip.GetEntry("recipe.json") ?? throw new InvalidDataException("no recipe.json");
+                    using var s = entry.Open();
+                    peek = JsonSerializer.Deserialize<Recipe>(s, AppInfo.Json);
+                }
+                if (peek == null) continue;
+                var have = Find(peek.Id);
+                if (have != null && (have.IsLinked || !Updater.IsNewer(peek.Version, have.Version))) continue;
+                added.Add(Import(file).Id);
+            }
+            catch (Exception ex) { LoadErrors.Add($"Skipped {Path.GetFileName(file)}: {ex.Message}"); }
+        }
+        return added;
     }
 
     public void Remove(Recipe r)

@@ -2,6 +2,14 @@
 
 Each section is one release; the newest is at the top. A release's text on GitHub is its section here.
 
+## 0.7.0
+
+- **Updates.** A recipe can name the GitHub repository it is released from (`"updates": "owner/name"` in recipe.json). When the app starts, it checks that repository's latest release, and shows **Update available** with an **Update** button when it is newer.
+- Clicking **Update** shows the release notes, downloads the release, checks its size and checksum, and installs the new recipe. If the release brings a newer Recomp Cook, the app replaces itself and restarts, with no installer or script. The previous version is renamed to `RecompCook.exe.old` and removed after the restart.
+- If the app's folder can't be written to (Program Files, for example), the update says so, and nothing changes.
+- A `.recipe` file next to `RecompCook.exe` is added on its own when it's new or newer than the installed one. Unzipping a release and opening the app is enough.
+- Without internet, or when GitHub can't be reached, nothing is shown and nothing changes.
+
 ## 0.6.3
 
 - A recipe whose game is one picked file (a disc image) can now have more inputs, as long as they are optional. They are looked for in the same folder as the picked file. For example, the Warriors Orochi recipe uses this for a second disc that provides Japanese voices.

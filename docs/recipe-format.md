@@ -38,6 +38,7 @@ Comments (`//`) and trailing commas are allowed.
 | `tested` | Date you last confirmed it works. Shown to the player. |
 | `source.repo`, `source.commit` | Optional. Used by `fetch_source`. Pin a full SHA. |
 | `direct` | Optional. The tools build.sh needs to run [without Docker](#building-without-docker). Leave it out if the recipe only works with Docker. |
+| `updates` | Optional. The GitHub repository the recipe is released from, as `"owner/name"`. The app checks its latest release at start, and offers to update when its tag (`v1.2.3`) is newer than the recipe's `version`. The release needs a `.zip` that holds the `.recipe` and, optionally, a `RecompCook.exe`; a newer exe replaces the running app. Dev folders are never updated. |
 | `settingsProgram` | Optional. The game's own settings program, relative to the output folder, for example `"Game/Game-Setup.exe"`. After a build the app offers to open it before the game starts. |
 | `inputs[]` | Files the player must provide (see below). |
 | `settings[]` | Choices the player can make (see below). |

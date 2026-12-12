@@ -25,7 +25,9 @@ public partial class App : Application
             ex.Handled = true;
         };
         ShutdownMode = ShutdownMode.OnMainWindowClose;
-        MainWindow = new MainWindow();
+        // Started by an update (Updater.ReplaceAndRestart): install the downloaded recipe, then tidy up.
+        var finished = e.Args.Length == 2 && e.Args[0] == Updater.FinishArg ? e.Args[1] : null;
+        MainWindow = new MainWindow(finished);
         MainWindow.Show();
     }
 }

@@ -41,6 +41,8 @@ public sealed class Recipe
     public List<string> Direct { get; set; } = new();
     /// <summary>The game's own settings program, relative to the output folder, offered before the first start.</summary>
     public string? SettingsProgram { get; set; }
+    /// <summary>The GitHub repository ("owner/name") whose latest release has this recipe's updates.</summary>
+    public string? Updates { get; set; }
     [JsonIgnore] public bool CanBuildDirect => Direct.Count > 0 && Direct.All(Toolbox.Knows);
 
     /// <summary>The player picks one file (a disc image) instead of a folder to search.

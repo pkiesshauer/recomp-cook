@@ -40,16 +40,21 @@ public partial class MainWindow : Window
     string dockerMsg = "Checking Docker…";
     bool dockerStarting;
 
-    bool running, loading;
+    bool running, loading, updating;
+    UpdateInfo? update;
+    readonly Dictionary<string, UpdateInfo?> updateChecks = new(); // once per recipe while the app is open
     string? lastReportDir;
     string? lastReportRecipe;
 
-    public MainWindow()
+    public MainWindow(string? finishedUpdate = null)
     {
         InitializeComponent();
         paths = AppPaths.Init();
         RunnerFiles.Extract(paths);
         store = new RecipeStore(paths);
+        var beside = Path.GetDirectoryName(Environment.ProcessPath ?? "");
+        var besideAdded = string.IsNullOrEmpty(beside) ? new List<string>() : store.ImportBesideApp(beside);
+        if (besideAdded.Count > 0) store.State.LastRecipe = besideAdded[0];
         VersionText.Text = "v" + AppInfo.Version;
 
         logTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(150), DispatcherPriority.Background, (_, _) => FlushLog(), Dispatcher);
@@ -58,7 +63,12 @@ public partial class MainWindow : Window
 
         foreach (var err in store.LoadErrors) AppendLog("WARNING: " + err);
         RefreshRecipes(store.State.LastRecipe);
-        Loaded += async (_, _) => await CheckDockerAsync();
+        Loaded += async (_, _) =>
+        {
+            if (finishedUpdate != null) FinishUpdate(finishedUpdate);
+            else Updater.CleanUp(null);
+            await CheckDockerAsync();
+        };
     }
 
     static Brush Brush(string hex) => (Brush)new BrushConverter().ConvertFromString(hex)!;
@@ -127,6 +137,98 @@ public partial class MainWindow : Window
         stored = SettingsFile.Load(paths, r.Id);
         BuildSettingsUI();
         RevalidateInputs();
+        _ = CheckForUpdateAsync(r);
+    }
+
+    // ───────────── Updates ─────────────
+
+    async Task CheckForUpdateAsync(Recipe r)
+    {
+        update = null;
+        UpdateBar.Visibility = Visibility.Collapsed;
+        if (!updateChecks.TryGetValue(r.Id, out var found))
+        {
+            try { found = await Updater.CheckAsync(r, CancellationToken.None); }
+            catch { found = null; } // offline or GitHub unreachable: no update shown, nothing to report
+            updateChecks[r.Id] = found;
+        }
+        // The recipe may have been updated meanwhile: only offer what is still newer.
+        if (found == null || recipe != r || !Updater.IsNewer(found.Version, r.Version)) return;
+        update = found;
+        UpdateText.Text = $"Update available: version {found.Version} (you have {r.Version}).";
+        UpdateButton.IsEnabled = !running;
+        UpdateBar.Visibility = Visibility.Visible;
+    }
+
+    async void Update_Click(object sender, RoutedEventArgs e)
+    {
+        if (recipe == null || update == null || running || updating) return;
+        var r = recipe;
+        var u = update;
+        var notes = Updater.ShortNotes(u.Notes);
+        var ask = $"Update {r.Name} to version {u.Version}?\n\n" +
+                  (notes.Length > 0 ? "What's new:\n" + notes + "\n\n" : "") +
+                  "The game folder and your saves stay as they are. Click Run afterwards to build the update.";
+        if (MessageBox.Show(this, ask, "Recomp Cook", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+
+        updating = true;
+        TopPanel.IsEnabled = false;
+        RunButton.IsEnabled = false;
+        Progress.Value = 0;
+        SetStatus($"Downloading {r.Name} {u.Version}…", Ink);
+        string? dir = null;
+        try
+        {
+            var progress = new Progress<double>(p => Progress.Value = p);
+            dir = await Updater.DownloadAsync(u, progress, CancellationToken.None);
+            var package = Updater.RecipeIn(dir) ?? throw new InvalidDataException("The download has no recipe in it.");
+            if (Updater.NewerAppIn(dir) is string exe)
+            {
+                AppendLog($"Updating Recomp Cook and {r.Name} {u.Version}: restarting…");
+                Updater.ReplaceAndRestart(exe, dir);
+                Application.Current.Shutdown();
+                return;
+            }
+            var added = await Task.Run(() => store.Import(package));
+            AppendLog($"Updated recipe: {added.Name} v{added.Version}");
+            Updater.CleanUp(dir);
+            updateChecks.Remove(added.Id);
+            updating = false;
+            TopPanel.IsEnabled = true;
+            RefreshRecipes(added.Id);
+            SetStatus($"Updated to version {added.Version}. Click Run to build it.", Green);
+        }
+        catch (Exception ex)
+        {
+            if (dir != null) Updater.CleanUp(dir);
+            updating = false;
+            TopPanel.IsEnabled = true;
+            UpdateChecks();
+            SetStatus(ex is UnauthorizedAccessException
+                ? "The update didn't work: Recomp Cook can't replace itself in this folder. Move RecompCook.exe to a folder of your own (Documents, for example) and try again."
+                : "The update didn't work: " + ex.Message, Red);
+            AppendLog("Update failed: " + ex);
+        }
+        finally { Progress.Value = 0; }
+    }
+
+    /// <summary>This app was just put in place by an update: install the recipe it brought.</summary>
+    void FinishUpdate(string dir)
+    {
+        try
+        {
+            var package = Updater.RecipeIn(dir) ?? throw new InvalidDataException("The download has no recipe in it.");
+            var added = store.Import(package);
+            AppendLog($"Updated to Recomp Cook {AppInfo.Version} and {added.Name} v{added.Version}");
+            RefreshRecipes(added.Id);
+            SetStatus($"Updated to version {added.Version} (Recomp Cook {AppInfo.Version}). Click Run to build it.", Green);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("The update didn't finish: " + ex.Message, Red);
+            AppendLog("Update failed: " + ex);
+        }
+        finally { Updater.CleanUp(dir); }
     }
 
     static bool NeedsInput(Recipe? r) => r != null && r.Inputs.Count > 0;
@@ -684,6 +786,7 @@ public partial class MainWindow : Window
         running = value;
         TopPanel.IsEnabled = !value;
         CancelButton.IsEnabled = value;
+        UpdateButton.IsEnabled = !value;
         RunButton.IsEnabled = false;
         RunButton.Content = value ? "Running…" : "▶  Run";
     }
