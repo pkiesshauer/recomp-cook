@@ -2,6 +2,10 @@
 
 Each section is one release; the newest is at the top. A release's text on GitHub is its section here.
 
+## 0.9.1
+
+- **The update dialog shows what's new in Recomp Cook too,** when an update brings a newer app: the notes of every app version since yours, not just the recipe's. They come from the app's releases on GitHub; without them the update works as before.
+
 ## 0.9.0
 
 - **What Run will do.** The ready check now says in one line what a build will do, before you click Run: *Already built*, *Quick build, about 30 seconds: Japanese voices: off → on*, or *Long build (compile the game), 5–15 minutes: …*. **Details** lists each step, whether it's kept or done again, and why.

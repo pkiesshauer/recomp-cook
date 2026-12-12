@@ -168,8 +168,9 @@ public partial class MainWindow : Window
         var r = recipe;
         var u = update;
         var notes = Updater.ShortNotes(u.Notes);
-        var ask = $"Update {r.Name} to version {u.Version}?\n\n" +
+        var ask = $"Update {r.Name} to version {u.Version}" + (u.AppVersion != null ? $", and Recomp Cook to {u.AppVersion}?" : "?") + "\n\n" +
                   (notes.Length > 0 ? "What's new:\n" + notes + "\n\n" : "") +
+                  (u.AppNotes != null ? "What's new in Recomp Cook:\n" + u.AppNotes + "\n\n" : "") +
                   "The game folder and your saves stay as they are. Click Run afterwards to build the update.";
         if (MessageBox.Show(this, ask, "Recomp Cook", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
 

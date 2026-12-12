@@ -13,7 +13,11 @@ using System.Threading.Tasks;
 namespace RecompCook;
 
 /// <summary>A newer release of a recipe, from the GitHub repository its recipe.json names in "updates".</summary>
-public sealed record UpdateInfo(string Version, string Notes, string PackageUrl, string PackageName, long Size, string? Sha256);
+/// <summary>A newer release of a recipe, from the GitHub repository its recipe.json names in "updates".
+/// <paramref name="AppVersion"/> and <paramref name="AppNotes"/>: the newer Recomp Cook it brings, and what changed in
+/// it since this one, when the release text names it.</summary>
+public sealed record UpdateInfo(string Version, string Notes, string PackageUrl, string PackageName, long Size, string? Sha256,
+    string? AppVersion = null, string? AppNotes = null);
 
 /// <summary>
 /// Updates a recipe from its repository's latest GitHub release: a .zip with the .recipe and, usually,
@@ -65,10 +69,42 @@ public static class Updater
             if (asset.TryGetProperty("digest", out var d) && d.GetString() is string digest && digest.StartsWith("sha256:"))
                 sha = digest[7..];
             var notes = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
+            var (appVersion, appNotes) = await AppNotesAsync(notes, ct);
             return new UpdateInfo(version, notes, asset.GetProperty("browser_download_url").GetString()!, name,
-                asset.GetProperty("size").GetInt64(), sha);
+                asset.GetProperty("size").GetInt64(), sha, appVersion, appNotes);
         }
         return null;
+    }
+
+    /// <summary>A recipe release's text names the app it comes with, as "Recomp Cook 0.9.0 (https://github.com/owner/name/releases/tag/v0.9.0)".</summary>
+    static readonly Regex AppLink = new(@"Recomp Cook (\d+(?:\.\d+){1,3}) \(https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/releases/tag/v\1\)");
+
+    /// <summary>When the release brings a newer Recomp Cook: its version, and the notes of each app release since
+    /// this one, newest first. Nulls when it doesn't, or the notes can't be read (the update works without them).</summary>
+    static async Task<(string?, string?)> AppNotesAsync(string recipeNotes, CancellationToken ct)
+    {
+        var m = AppLink.Match(recipeNotes);
+        if (!m.Success || !IsNewer(m.Groups[1].Value, AppInfo.Version)) return (null, null);
+        var target = m.Groups[1].Value;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{Api}/repos/{m.Groups[2].Value}/releases?per_page=30");
+            req.Headers.Accept.ParseAdd("application/vnd.github+json");
+            using var res = await Http.SendAsync(req, ct);
+            if (!res.IsSuccessStatusCode) return (target, null);
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            var parts = doc.RootElement.EnumerateArray()
+                .Select(rel => (Tag: (rel.GetProperty("tag_name").GetString() ?? "").TrimStart('v'),
+                                Body: rel.TryGetProperty("body", out var bb) ? bb.GetString() ?? "" : ""))
+                .Where(rel => IsNewer(rel.Tag, AppInfo.Version) && !IsNewer(rel.Tag, target))
+                .OrderByDescending(rel => Full(System.Version.Parse(rel.Tag)))
+                .Select(rel => $"Recomp Cook {rel.Tag}:\n{ShortNotes(rel.Body)}")
+                .ToList();
+            if (parts.Count == 0) return (target, null);
+            var text = string.Join("\n\n", parts);
+            return (target, text.Length > 1500 ? text[..1500] + "…" : text);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return (target, null); }
     }
 
     /// <summary>The release notes without the build footer (everything after a line with ---).</summary>
