@@ -28,6 +28,39 @@ public sealed class MatchedInput
 public static class InputMatcher
 {
     static readonly ConcurrentDictionary<string, Dictionary<string, string>> HashCache = new();
+    static string? hashFile;
+
+    /// <summary>Keeps file hashes between runs, by path, size and time, so a 2.5 GB disc isn't read again on every update.</summary>
+    public static void UseHashFile(string file)
+    {
+        hashFile = file;
+        try
+        {
+            var saved = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(File.ReadAllText(file));
+            foreach (var kv in saved ?? new()) HashCache.TryAdd(kv.Key, kv.Value);
+        }
+        catch { /* none yet, or unreadable: hash again */ }
+    }
+
+    static void SaveHashes()
+    {
+        if (hashFile == null) return;
+        try
+        {
+            // Only files that still exist as they were, at most 100.
+            var keep = HashCache.Where(kv => StillThere(kv.Key)).Take(100).ToDictionary(kv => kv.Key, kv => kv.Value);
+            File.WriteAllText(hashFile, System.Text.Json.JsonSerializer.Serialize(keep));
+        }
+        catch { /* not fatal */ }
+    }
+
+    static bool StillThere(string key)
+    {
+        var p = key.Split('|');
+        if (p.Length != 3) return false;
+        var fi = new FileInfo(p[0]);
+        return fi.Exists && fi.Length.ToString() == p[1] && fi.LastWriteTimeUtc.Ticks.ToString() == p[2];
+    }
 
     /// <summary>Why this path can't be used as the recipe's input, or null if it can.</summary>
     public static string? PathProblem(Recipe recipe, string path)
@@ -170,6 +203,7 @@ public static class InputMatcher
             }
             var result = hashers.ToDictionary(kv => kv.Key, kv => Convert.ToHexString(kv.Value.GetHashAndReset()).ToLowerInvariant());
             HashCache[key] = result;
+            if (big) SaveHashes();
             return result;
         }
         finally

@@ -39,6 +39,8 @@ public sealed class Recipe
     public List<SettingSpec> Settings { get; set; } = new();
     /// <summary>Tools from the app's list that build.sh needs without Docker. Empty: this recipe only works with Docker.</summary>
     public List<string> Direct { get; set; } = new();
+    /// <summary>The game's own settings program, relative to the output folder, offered before the first start.</summary>
+    public string? SettingsProgram { get; set; }
     [JsonIgnore] public bool CanBuildDirect => Direct.Count > 0 && Direct.All(Toolbox.Knows);
 
     /// <summary>The player picks one file (a disc image) instead of a folder to search.</summary>
@@ -191,6 +193,16 @@ public sealed class RecipeState
     public string? Route { get; set; }
     /// <summary>The recipe (see <see cref="DirectBuild.Fingerprint"/>) the player agreed to run without Docker.</summary>
     public string? DirectAllowed { get; set; }
+    /// <summary>What was last built into each output folder (key: the folder's full path, lower case).</summary>
+    public Dictionary<string, BuildRecord> Builds { get; set; } = new();
+}
+
+public sealed class BuildRecord
+{
+    public string Fingerprint { get; set; } = "";
+    /// <summary>What build.sh published into the output folder, by name.</summary>
+    public List<string> Items { get; set; } = new();
+    public DateTime Built { get; set; }
 }
 
 public sealed class AppPaths
@@ -201,6 +213,7 @@ public sealed class AppPaths
     public string Runner => Path.Combine(Data, "runner");
     public const string LauncherFolder = "RecompCook-cache";
     public string StateFile => Path.Combine(Data, "state.json");
+    public string HashFile => Path.Combine(Data, "file-hashes.json");
 
     /// <summary>Takes over the folder from before the app was renamed; uses it in place if it can't be moved.</summary>
     static string DataFolder(string parent, string name, string oldName)
@@ -233,6 +246,7 @@ public sealed class AppPaths
         }
         var p = new AppPaths { Data = data };
         foreach (var d in new[] { p.Data, p.Recipes, p.Settings, p.Runner }) Directory.CreateDirectory(d);
+        InputMatcher.UseHashFile(p.HashFile);
         return p;
     }
 }

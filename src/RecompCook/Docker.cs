@@ -136,6 +136,8 @@ public sealed class BuildRunner
 
     public string? LastError { get; private set; }
     public string? SourceCommit { get; private set; }
+    /// <summary>The names build.sh published into the output folder.</summary>
+    public List<string> Published { get; } = new();
     public bool Cancelled { get; private set; }
     public IReadOnlyList<string> Log { get { lock (gate) return log.ToList(); } }
 
@@ -167,6 +169,7 @@ public sealed class BuildRunner
             if (line.StartsWith("##error ")) { LastError ??= line[8..]; Emit("ERROR: " + line[8..]); return; }
             if (line.StartsWith("##warn ")) { Emit("WARNING: " + line[7..]); return; }
             if (line.StartsWith("##source ")) { SourceCommit = line[9..].Trim(); Emit("Source commit: " + SourceCommit); return; }
+            if (line.StartsWith("##published ")) { lock (Published) Published.Add(line[12..].Trim()); return; }
             if (line == "##done") return;
         }
         Emit(line);
@@ -267,6 +270,7 @@ public sealed class BuildRunner
             var name = "INPUT_" + m.Spec.Id.ToUpperInvariant();
             yield return Set(name, q.Direct ? DirectBuild.Slashes(m.FullPath!) : m.ContainerPath);
             yield return Set(name + "_VARIANT", m.Variant?.Label);
+            yield return Set(name + "_SHA1", m.Hashes.TryGetValue("sha1", out var sha1) ? sha1 : null);
             // Where the file lives on this PC, for programs that should find it after the build.
             yield return Set(name + "_HOST", m.FullPath);
         }

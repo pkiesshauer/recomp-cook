@@ -403,6 +403,7 @@ public partial class MainWindow : Window
 
     void UpdateChecks()
     {
+        GameSettingsButton.Visibility = string.IsNullOrWhiteSpace(recipe?.SettingsProgram) ? Visibility.Collapsed : Visibility.Visible;
         ChecksPanel.Children.Clear();
         bool ok = true;
 
@@ -573,8 +574,18 @@ public partial class MainWindow : Window
             return;
         }
         var settings = Effective();
+        var fingerprint = UpToDate.Fingerprint(r, settings, inputs, paths);
+        if (UpToDate.IsCurrent(store, r, output, fingerprint, settings))
+        {
+            Progress.IsIndeterminate = false;
+            Progress.Value = 100;
+            SetStatus($"Already built from this recipe, game file and settings: nothing to do. Your files are in {output}\n"
+                      + "To build it again anyway, tick Clean build under the advanced settings.", Green);
+            return;
+        }
         bool direct = UsesDirect;
         if (direct && !DirectDialog.Agreed(r, store) && !DirectDialog.Ask(r, store, this)) return;
+        UpToDate.Forget(store, r, output); // what's there now won't be what was built until this run ends well
 
         SetRunning(true);
         LogBox.Clear();
@@ -636,8 +647,12 @@ public partial class MainWindow : Window
         {
             Progress.Value = 100;
             SetStatus($"Done! Your files are in {output}", Green);
+            UpToDate.Remember(store, r, output, fingerprint, runner.Published);
             var size = await Cleanup.MeasureAsync(r, direct);
-            if (IsLoaded && KeepDialog.AskDelete(r.Name, size, direct, this))
+            var setup = UpToDate.SettingsProgram(r, output);
+            var answer = IsLoaded ? KeepDialog.Ask(r.Name, size, direct, this, hasSettings: setup != null) : default;
+            if (answer.OpenSettings && setup != null) GameSettings.Open(setup, wait: false);
+            if (answer.Delete)
             {
                 SetRunning(true);
                 CancelButton.IsEnabled = false;
@@ -678,6 +693,15 @@ public partial class MainWindow : Window
         runCts?.Cancel();
         CancelButton.IsEnabled = false;
         SetStatus("Stopping…", Gray);
+    }
+
+    void GameSettings_Click(object sender, RoutedEventArgs e)
+    {
+        if (recipe == null) return;
+        var dir = OutputBox.Text.Trim();
+        var exe = dir.Length > 0 ? UpToDate.SettingsProgram(recipe, dir) : null;
+        if (exe != null) GameSettings.Open(exe, wait: false);
+        else MessageBox.Show(this, "The game isn't in the output folder yet. Run the build first.", "Recomp Cook");
     }
 
     void OpenOutput_Click(object sender, RoutedEventArgs e)

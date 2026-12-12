@@ -38,12 +38,13 @@ Comments (`//`) and trailing commas are allowed.
 | `tested` | Date you last confirmed it works. Shown to the player. |
 | `source.repo`, `source.commit` | Optional. Used by `fetch_source`. Pin a full SHA. |
 | `direct` | Optional. The tools build.sh needs to run [without Docker](#building-without-docker). Leave it out if the recipe only works with Docker. |
+| `settingsProgram` | Optional. The game's own settings program, relative to the output folder, for example `"Game/Game-Setup.exe"`. After a build the app offers to open it before the game starts. |
 | `inputs[]` | Files the player must provide (see below). |
 | `settings[]` | Choices the player can make (see below). |
 
 ### Inputs
 
-Leave `inputs` empty (`[]`) for a recipe that builds a tool from source alone, such as a recipe that builds a recompiler's own tools. The app then hides the game files folder, and the container gets no `/input` mount.
+Leave `inputs` empty (`[]`) for a recipe that builds a tool from source alone, such as `recipes/psxrecomp`. The app then hides the game files folder, and the container gets no `/input` mount.
 
 ```jsonc
 {
@@ -105,11 +106,36 @@ done_ok
 | `fail "text"` | Stops with that message as the error the player sees. Write it for the player. |
 | `input_path ID`, `input_variant ID` | Path and recognized version label of an input. |
 | `fetch_source [dir]` | Clone or update the source, check out the ref, init submodules. Prints the commit for the report. |
-| `publish FILE…`, `publish_dir DIR` | Copy results into the player's output folder. |
+| `publish FILE…`, `publish_dir DIR` | Copy results into the player's output folder, and tell the app what's there (see [Updates](#updates)). |
+| `stage_key`, `stage_fresh`, `stage_start`, `stage_done` | Skip a step whose inputs haven't changed (see [Updates](#updates)). |
 
 Any command that fails stops the build with "A build command failed (exit code N): <command>", so check for expected problems first and use `fail` with a clear message.
 
 Paths: `$OUT` (`/output`), `$WORK` (`/work`, the cache volume `recomp-cache-<id>`, kept between runs), `$RECIPE` (`/recipe`, this folder, read-only), and the game files through `input_path`. Use the variables, since the fixed paths only exist in Docker. `$JOBS` is the CPU thread count.
+
+## Updates
+
+An update should rebuild only what it changed, so it doesn't feel like the first build again.
+
+**The whole build.** After a good build the app stores a fingerprint of everything that decides the result: the recipe's files (from `recipe.json` all but `version`, `tested`, `notes`, `name` and `description`), the runner scripts, the settings, and each game file's path and hash. It also stores what `publish` put in the output folder. When the next run has the same fingerprint and those files are still there, it builds nothing and says so: a release that only changes the version number, a README or the app starts the game at once. The clean build setting always builds. Hashing a 2.5 GB disc takes a while, so the app remembers file hashes by path, size and date.
+
+**Single steps.** When something did change, steps whose own inputs didn't can skip themselves. Untouched files then keep their dates, so the compile after them (ninja, make) redoes only what changed. In build.sh:
+
+```bash
+KEY=$(stage_key translate 1 "$SOURCE_KEY" "$INPUT_GAME_SHA1" @"$RECIPE/script.py")
+if stage_fresh translate "$KEY" && [[ -d "$SRC/generated" ]]; then
+    info "Your game and the tools are as in the last build: the translated code is kept"
+else
+    stage_start translate          # a failed run won't count as done
+    ...                            # the slow step
+    stage_done translate "$KEY"
+fi
+```
+
+- `stage_key` hashes values and, for arguments that start with `@`, files' contents. Include the key of the step before, so a step that ran makes every later one run too. Raise the number in it when you change the step's commands.
+- `INPUT_<ID>_SHA1` is each game file's SHA-1.
+- `fetch_source` resets `$SRC` and deletes files git doesn't track, which includes anything generated into it. Skip it as one of the stages too, as the Orochi recipe does.
+- The stamps are in `$WORK/.recomp-stages`. A clean build deletes `$WORK`, and with it the stamps.
 
 ## Building without Docker
 
@@ -128,8 +154,8 @@ The same build.sh runs on both routes. Without Docker, `$RECOMP_DIRECT` is `1` a
 - The compiler is in `$LLVM_MINGW_DIR`. Use the same version in the Dockerfile.
 - `ln -s` and `unzip` don't work. `python3` is a bash function: call it from bash, not from CMake.
 - File names ignore upper and lower case. A fix-up header `Windows.h` that includes `windows.h` includes itself.
-- llvm-mingw's C++ library (libc++) doesn't pull in C headers such as `<cstdlib>` by itself the way GCC's does. Code that forgets an include builds in Docker but not here; the PSXRecomp game recipe passes `-include cstdlib ...` in `CMAKE_CXX_FLAGS` for that.
-- Libraries the Dockerfile installs with apt aren't there. Build them in the work folder (the PSXRecomp recipes build zlib there and pass `-DZLIB_ROOT`).
+- llvm-mingw's C++ library (libc++) doesn't pull in C headers such as `<cstdlib>` by itself the way GCC's does. Code that forgets an include builds in Docker but not here; `recipes/psxrecomp-game` passes `-include cstdlib ...` in `CMAKE_CXX_FLAGS` for that.
+- Libraries the Dockerfile installs with apt aren't there. Build them in the work folder (both PS1 recipes build zlib there and pass `-DZLIB_ROOT`).
 - GNU `tar` reads `C:/...` as a network address: `cd` into the folder and use a relative name.
 - Python checks certificates with Windows' own list, and a broken download mirror fails there sooner than in curl. Fetch pinned files with curl and a checksum, retrying.
 - There is no sandbox. The player agrees to each new version of a recipe before it runs.
@@ -149,8 +175,8 @@ Docker on Windows Home runs Linux containers, so the recipe has to cross-compile
 
 - **MinGW-w64** (`gcc-mingw-w64-x86-64`, `g++-mingw-w64-x86-64`): easiest, and `sample-hello` uses it. It works for most plain CMake/Makefile C/C++ projects. Bundle or statically link `libstdc++`/`libgcc` (`-static`), or `publish` the DLLs.
 - **clang-cl + Windows SDK via [xwin](https://github.com/Jake-Shadle/xwin)**: needed when a project relies on MSVC behavior. Many recomp projects build with clang-cl on Windows. xwin downloads the MSVC CRT and Windows SDK, and running it requires accepting Microsoft's license (`--accept-license`). Read that license before baking it into a recipe. You'll also need a CMake toolchain file that points clang-cl/lld-link at the xwin include and lib folders.
-- **Build steps that run a freshly built tool.** A cross-built tool is a Windows `.exe`, so the Linux container can't run it. Build that one tool a second time with the container's native compiler, and run it ahead of the main build so its output is already there. Without Docker this isn't needed. The PSXRecomp tools recipe does this for the OpenBIOS code generator: it writes the generated C and the fingerprint stamp that upstream's CMake checks, so the Windows build treats the generated code as up to date.
-- **Programs that keep saves beside the exe.** Many recomp runtimes write memory cards, settings and replays into their own folder. Don't delete the output folder on a rebuild; copy over it, and remove only what is pure build output (the PSXRecomp game recipe does this).
+- **Build steps that run a freshly built tool.** A cross-built tool is a Windows `.exe`, so the Linux container can't run it. Build that one tool a second time with the container's native compiler, and run it ahead of the main build so its output is already there. Without Docker this isn't needed. `recipes/psxrecomp` does this for the OpenBIOS code generator: it writes the generated C and the fingerprint stamp that upstream's CMake checks, so the Windows build treats the generated code as up to date.
+- **Programs that keep saves beside the exe.** Many recomp runtimes write memory cards, settings and replays into their own folder. Don't delete the output folder on a rebuild; copy over it, and remove only what is pure build output (see `recipes/psxrecomp-game`).
 - Wine is useful for a quick "does the .exe start" check (`/usr/lib/wine/wine64` on Ubuntu 24.04), not for anything with a window.
 - If a project only builds with real MSVC, check whether it publishes release binaries. If it does, the recipe can download the official release instead of building.
 
@@ -158,7 +184,8 @@ Docker on Windows Home runs Linux containers, so the recipe has to cross-compile
 
 - Put a `recomplauncher.json` in the recipe folder, written for the finished game folder: `start`, `config` and `settings`, with paths like `{install}/settings.ini`. Have build.sh copy it into the game folder, so a finished game shows its settings in Quiver.
 - `tools\pack-quiver.ps1` adds the part that asks for the game file and runs the build. It supports recipes with one `"pick": "file"` input.
-- The launcher runs `RecompCook.exe --run <recipe> --input <file> --output <folder> --launcher`. That prints only `progress 0.40 text` lines, and on failure a message without folder paths. After a successful build it asks whether to keep the build files, and keeps them after 60 seconds without an answer. Exit codes: 2 wrong arguments or recipe, 3 Docker is missing or the player said no to building without it, 4 wrong game file, otherwise the build's own.
+- The launcher runs `RecompCook.exe --run <recipe> --input <file> --output <folder> --launcher`. That prints only `progress 0.40 text` lines, and on failure a message without folder paths. A wrong game file also prints `wrong-input game <reason>`, so the launcher asks for the file again. After a successful build it asks whether to keep the build files, and keeps them after 60 seconds without an answer. With a `settingsProgram` it also offers to open the game's settings, and waits until they're closed, since the launcher starts the game when the build ends.
+- The launcher runs the build again at the first Play after an update. When nothing that matters changed (see [Updates](#updates)), that takes only the time to check the game file. Exit codes: 2 wrong arguments or recipe, 3 Docker is missing or the player said no to building without it, 4 wrong game file, otherwise the build's own.
 - Write step names and `fail` messages without folder paths, since a launcher may pass them on.
 - With a `direct` recipe, launcher mode uses Docker if it's there and starts if needed, otherwise it asks the player and builds without. `--direct` or `--docker` forces one.
 - Put readmes, licences and build info in `docs/`. Quiver takes loose files that a build changed for saves.

@@ -12,6 +12,7 @@
 # Messages starting with "##" are read by the Recomp Cook app:
 #   ##step N/T text   progress     ##warn text   warning
 #   ##error text      failure      ##source sha  source commit used
+#   ##published name  something publish put in the output folder (the app checks it's still there)
 # All messages go to stderr so they also work inside $(...).
 
 set -Eeuo pipefail
@@ -89,6 +90,7 @@ publish() {
         [[ -e "$f" ]] || fail "Expected build result is missing: $f"
         cp -r "$f" "$OUT/"
         info "Saved $(basename "$f")"
+        echo "##published $(basename "$f")" >&2
     done
 }
 
@@ -98,4 +100,31 @@ publish_dir() {
     mkdir -p "$OUT"
     cp -r "$1"/. "$OUT/"
     info "Saved contents of $(basename "$1")"
+    local f
+    for f in "$1"/* "$1"/.[!.]*; do [[ -e "$f" ]] && echo "##published $(basename "$f")" >&2; done
+    return 0
 }
+
+# Stages: steps whose inputs are the same as in the last good build can be skipped, so an update rebuilds
+# only what it changed. A step that changes nothing also keeps its files' dates, so the compiler's own
+# check (ninja) finds nothing to do after it.
+#   key=$(stage_key VALUE... @FILE...)  a key for these values and files' contents. Pass the key of the
+#                                       stage before, so a stage that runs makes every later one run too.
+#   stage_fresh NAME "$key"             true if NAME last finished with this key (never with CLEAN_BUILD=true)
+#   stage_start NAME                    forgets NAME's mark before running it, so a stage that fails runs again
+#   stage_done NAME "$key"              marks NAME as finished with this key
+STAGES="$WORK/.recomp-stages"
+stage_key() {
+    local a
+    for a in "$@"; do
+        if [[ "$a" == @* ]]; then
+            [[ -f "${a#@}" ]] || fail "stage_key: ${a#@} is missing."
+            printf 'file %s %s\n' "$(basename "${a#@}")" "$(sha256sum < "${a#@}" | cut -c1-64)"
+        else
+            printf 'value %s\n' "$a"
+        fi
+    done | sha256sum | cut -c1-64
+}
+stage_fresh() { [[ "${CLEAN_BUILD:-false}" != "true" && -f "$STAGES/$1" && "$(cat "$STAGES/$1")" == "$2" ]]; }
+stage_start() { rm -f "$STAGES/$1"; }
+stage_done()  { mkdir -p "$STAGES"; printf '%s' "$2" > "$STAGES/$1"; }

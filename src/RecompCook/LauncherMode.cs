@@ -44,6 +44,17 @@ public static class LauncherMode
         return code;
     }
 
+    /// <summary>
+    /// A wrong game file: tells the launcher which of its inputs to ask for again ("wrong-input &lt;id&gt; &lt;reason&gt;",
+    /// recomplauncher.json's prepare step), then the reason on its own for any other launcher. Packages made by
+    /// pack-quiver.ps1 call their one input "game".
+    /// </summary>
+    static int WrongInput(Recipe r, string reason, string? recipeInput = null)
+    {
+        lock (Gate) Console.WriteLine($"wrong-input game {reason}");
+        return Fail(4, reason);
+    }
+
     sealed class Texts : IProgress<string>
     {
         public void Report(string value) => LauncherMode.Report(0.02, value);
@@ -86,6 +97,36 @@ public static class LauncherMode
         }
         catch (Exception ex) { return Fail(2, "This game's recipe couldn't be read" + (ex is IOException or UnauthorizedAccessException ? "." : ": " + ex.Message)); }
 
+        var matches = new List<MatchedInput>();
+        if (r.Inputs.Count > 0)
+        {
+            if (input == null) return Fail(2, "Choose your copy of the game first.");
+            input = Path.GetFullPath(input);
+            if (InputMatcher.PathProblem(r, input) is { } problem) return WrongInput(r, problem);
+            matches = await InputMatcher.MatchAsync(r, input, new Texts(), CancellationToken.None);
+            var wrong = matches.FirstOrDefault(m => !m.Ok);
+            if (wrong != null) return WrongInput(r, wrong.Message, wrong.Spec.Id);
+        }
+
+        var locked = new Dictionary<string, string>();
+        foreach (var m in matches)
+            foreach (var kv in m.Variant?.Set ?? new())
+                locked[kv.Key] = kv.Value;
+        var stored = SettingsFile.Load(paths, r.Id);
+        foreach (var kv in sets) stored[kv.Key] = kv.Value;
+        var settings = SettingsFile.Effective(r, stored, locked);
+        foreach (var s in r.AllSettings())
+            if (s.Validate(settings[s.Key]) is { } err) return Fail(2, $"Setting '{s.Label}' {err}.");
+
+        output = Path.GetFullPath(output);
+        var fingerprint = UpToDate.Fingerprint(r, settings, matches, paths);
+        if (UpToDate.IsCurrent(store, r, output, fingerprint, settings))
+        {
+            // An update that changed nothing the build uses: no Docker, no build.
+            Report(1, "Already built from this recipe and your copy: nothing to do");
+            return 0;
+        }
+
         bool direct = route == true && r.CanBuildDirect;
         if (!direct)
         {
@@ -104,35 +145,14 @@ public static class LauncherMode
             }
         }
 
-        var matches = new List<MatchedInput>();
-        if (r.Inputs.Count > 0)
-        {
-            if (input == null) return Fail(2, "Choose your copy of the game first.");
-            input = Path.GetFullPath(input);
-            if (InputMatcher.PathProblem(r, input) is { } problem) return Fail(4, problem);
-            matches = await InputMatcher.MatchAsync(r, input, new Texts(), CancellationToken.None);
-            foreach (var m in matches.Where(m => !m.Ok)) Fail(4, m.Message);
-            if (matches.Any(m => !m.Ok)) return 4;
-        }
-
-        var locked = new Dictionary<string, string>();
-        foreach (var m in matches)
-            foreach (var kv in m.Variant?.Set ?? new())
-                locked[kv.Key] = kv.Value;
-        var stored = SettingsFile.Load(paths, r.Id);
-        foreach (var kv in sets) stored[kv.Key] = kv.Value;
-        var settings = SettingsFile.Effective(r, stored, locked);
-        foreach (var s in r.AllSettings())
-            if (s.Validate(settings[s.Key]) is { } err) return Fail(2, $"Setting '{s.Label}' {err}.");
-
         if (direct && !DirectDialog.Agreed(r, store))
         {
             Report(0.04, "Waiting for your answer in the Recomp Cook window");
             if (!DirectDialog.Ask(r, store)) return Fail(3, "The build was cancelled. Nothing was downloaded.");
         }
 
-        output = Path.GetFullPath(output);
         Directory.CreateDirectory(output);
+        UpToDate.Forget(store, r, output);
 
         var runner = new BuildRunner();
         double from = Checked, to = ImageReady;
@@ -165,12 +185,21 @@ public static class LauncherMode
         }, paths, Path.Combine(paths.Data, "report"));
         if (code == 0)
         {
+            UpToDate.Remember(store, r, output, fingerprint, runner.Published);
             Report(0.99, "Keep the build files? Answer in the Recomp Cook window");
             var size = await Cleanup.MeasureAsync(r, direct);
-            if (KeepDialog.AskDelete(r.Name, size, direct, keepAfter: 60))
+            var setup = UpToDate.SettingsProgram(r, output);
+            var answer = KeepDialog.Ask(r.Name, size, direct, keepAfter: 60, hasSettings: setup != null);
+            if (answer.Delete)
             {
                 Report(0.99, "Deleting the build files");
                 await Cleanup.FreeAsync(r, direct); // the game is ready either way
+            }
+            if (answer.OpenSettings && setup != null)
+            {
+                // The launcher starts the game when this program ends, so it waits for the settings to be closed.
+                Report(0.99, "Waiting for the game's settings to be closed");
+                GameSettings.Open(setup, wait: true);
             }
             Report(1, "Done");
             return 0;

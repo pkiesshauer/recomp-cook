@@ -6,11 +6,14 @@
     <StackPanel Margin="22,18,22,20">
         <TextBlock x:Name="TitleText" FontSize="18" FontWeight="SemiBold" Foreground="#111827" TextWrapping="Wrap"/>
         <TextBlock x:Name="SizeText" TextWrapping="Wrap" Margin="0,10,0,0"/>
-        <TextBlock TextWrapping="Wrap" Margin="0,10,0,0"><Bold>Keep them:</Bold> building this game again, for example after an update, is faster.</TextBlock>
-        <TextBlock TextWrapping="Wrap" Margin="0,6,0,0"><Bold>Delete them:</Bold> <Run x:Name="DeleteText"/> The next build downloads and prepares everything again.</TextBlock>
+        <TextBlock TextWrapping="Wrap" Margin="0,10,0,0"><Bold>Keep them:</Bold> an update then builds only what it changed. Often that's nothing, and the game starts right away; otherwise it usually takes a few minutes.</TextBlock>
+        <TextBlock TextWrapping="Wrap" Margin="0,6,0,0"><Bold>Delete them:</Bold> <Run x:Name="DeleteText"/> The next update builds everything again, like the first time<Run x:Name="DeleteTools"/>.</TextBlock>
         <TextBlock TextWrapping="Wrap" Margin="0,10,0,0" Text="Your game, saves and settings stay either way."/>
         <TextBlock x:Name="DockerHint" Style="{StaticResource Hint}" Margin="0,10,0,0"
                    Text="Windows may not show more free space right away: Docker keeps its disk file at the size it once reached and fills the freed part again."/>
+        <CheckBox x:Name="SettingsBox" Margin="0,14,0,0" Visibility="Collapsed">
+            <TextBlock TextWrapping="Wrap">Open the game's settings before it starts</TextBlock>
+        </CheckBox>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
             <Button x:Name="DeleteButton" Content="Delete them" Padding="14,8" Margin="0,0,10,0" Click="Delete_Click"/>
             <Button x:Name="KeepButton" Content="Keep them" Style="{StaticResource PrimaryButton}" FontSize="13" Padding="18,8" IsDefault="True" IsCancel="True" Click="Keep_Click"/>

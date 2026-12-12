@@ -106,6 +106,8 @@
                         </Grid.ColumnDefinitions>
                         <Button x:Name="RunButton" Style="{StaticResource PrimaryButton}" Content="▶  Run" IsEnabled="False" Click="Run_Click"/>
                         <Button x:Name="CancelButton" Grid.Column="1" Content="Cancel" Margin="8,0,0,0" IsEnabled="False" Click="Cancel_Click"/>
+                        <Button x:Name="GameSettingsButton" Grid.Column="2" HorizontalAlignment="Right" Content="Game settings" Margin="0,0,8,0" Visibility="Collapsed"
+                                ToolTip="Opens the game's own settings program" Click="GameSettings_Click"/>
                         <Button Grid.Column="3" Content="Open output folder" Margin="0,0,8,0" Click="OpenOutput_Click"/>
                         <Button x:Name="SaveReportButton" Grid.Column="4" Content="Save bug report" IsEnabled="False" Click="SaveReport_Click"/>
                     </Grid>

@@ -153,7 +153,15 @@ public static class Cli
         if (checkOnly) { Console.WriteLine("Check passed."); return 0; }
 
         output = Path.GetFullPath(output!);
+        var fingerprint = UpToDate.Fingerprint(r, settings, matches, paths);
+        if (UpToDate.IsCurrent(store, r, output, fingerprint, settings))
+        {
+            Console.WriteLine("Already built from this recipe, game file and settings: nothing to do. Add --set CLEAN_BUILD=true to build anyway.");
+            Console.WriteLine("RESULT: SUCCESS (up to date)");
+            return 0;
+        }
         Directory.CreateDirectory(output);
+        UpToDate.Forget(store, r, output);
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
@@ -168,6 +176,7 @@ public static class Cli
             Log = runner.Log, ExitCode = code, Cancelled = runner.Cancelled, Direct = direct, Error = runner.LastError,
             SourceCommit = runner.SourceCommit, Started = started, Finished = DateTime.Now,
         }, paths);
+        if (code == 0) UpToDate.Remember(store, r, output, fingerprint, runner.Published);
         Console.WriteLine(code == 0 ? "RESULT: SUCCESS" : $"RESULT: FAILED: {runner.LastError}");
         Console.WriteLine("Report:  " + dir);
         if (code == 0 && freeSpace)
