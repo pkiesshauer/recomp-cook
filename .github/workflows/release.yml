@@ -34,7 +34,7 @@ jobs:
           $version = '${{ github.ref_name }}'.TrimStart('v')
           $log = Get-Content CHANGELOG.md -Raw
           $m = [regex]::Match($log, "(?ms)^## $([regex]::Escape($version))[ \t]*\r?\n(.*?)(?=^## |\z)")
-          if (-not $m.Success -or -not $m.Groups[1].Value.Trim()) { throw "CHANGELOG.md has no notes for $version: add a '## $version' section" }
+          if (-not $m.Success -or -not $m.Groups[1].Value.Trim()) { throw "CHANGELOG.md has no notes for ${version}: add a '## $version' section" }
           Set-Content changes.md $m.Groups[1].Value.Trim() -Encoding utf8
       - name: Test a recipe file can be packed
         shell: pwsh
