@@ -8,7 +8,7 @@ Each section is one release; the newest is at the top. A release's text on GitHu
 - If an optional input is the wrong version, it is left out with a note instead of stopping the build.
 - With Docker, each file found this way is shared with the build on its own, next to the picked file.
 - `tools/pack-quiver.ps1` packs such recipes too. Quiver's help text for the game file then says which optional files can go in the same folder.
-- Release text now comes from this file. A release without a section here is refused.
+- Release text now comes from CHANGELOG.md. A release without a section there is refused.
 
 ## 0.6.2
 
