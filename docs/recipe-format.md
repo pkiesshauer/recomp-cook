@@ -39,6 +39,8 @@ Comments (`//`) and trailing commas are allowed.
 | `source.repo`, `source.commit` | Optional. Used by `fetch_source`. Pin a full SHA. |
 | `direct` | Optional. The tools build.sh needs to run [without Docker](#building-without-docker). Leave it out if the recipe only works with Docker. |
 | `updates` | Optional. The GitHub repository the recipe is released from, as `"owner/name"`. The app checks its latest release at start, and offers to update when its tag (`v1.2.3`) is newer than the recipe's `version`. The release needs a `.zip` that holds the `.recipe` and, optionally, a `RecompCook.exe`; a newer exe replaces the running app. Dev folders are never updated. |
+| `steps` | Optional (app 0.9.0). The slow parts of the build, for the overview of what **Run** will do. Each has `id`, `label`, `time` (an estimate such as `"5–15 minutes"`, shown until this PC has done it), `dependsOn` and optionally `when` (like an input's) and `inBuildFiles`. See "What Run will do" below. |
+| `quickTime` | Optional. How long a build takes when none of the `steps` runs, such as `"about 30 seconds"`. |
 | `settingsProgram` | Optional. The game's own settings program, relative to the output folder, for example `"Game/Game-Setup.exe"`. After a build the app offers to open it before the game starts. |
 | `inputs[]` | Files the player must provide (see below). |
 | `settings[]` | Choices the player can make (see below). |
@@ -113,6 +115,17 @@ done_ok
 Any command that fails stops the build with "A build command failed (exit code N): <command>", so check for expected problems first and use `fail` with a clear message.
 
 Paths: `$OUT` (`/output`), `$WORK` (`/work`, the cache volume `recomp-cache-<id>`, kept between runs), `$RECIPE` (`/recipe`, this folder, read-only), and the game files through `input_path`. Use the variables, since the fixed paths only exist in Docker. `$JOBS` is the CPU thread count.
+
+## What Run will do
+
+Before a build, the ready check says in one line what **Run** will do: *Already built*, *Quick build*, *Long build (compile the game)* or *First build*, with how long it takes and the main reason. **Details** lists every step.
+
+- It comes from the fingerprint (see Updates). The app keeps the fingerprint's parts for each build, so it can tell what changed: a setting (`Japanese voices: off → on`), a game file, or a file of the recipe.
+- `steps` says which parts each slow step depends on. An entry in `dependsOn` is a recipe file (`"port_sources.py"`), `"setting KEY"`, `"input ID"` (its checksum, not its path) or `"recipe.json FIELD"` (for example `"recipe.json source"`). A change to anything else needs only the quick build.
+- `"inBuildFiles": true` means the step's results are kept with the build files (the Docker volume or the work folder), not in the output folder. They then serve every output folder, and the step runs again when the build files are deleted.
+- `build.sh` must skip each step on exactly the things listed (its `stage_key`), or the overview and the build disagree.
+- Times: as long as the same build took on this PC last time, otherwise the step's `time`.
+- When the app hasn't noted yet what the build files hold (built by an older version), it says it doesn't know, and gives the range.
 
 ## Updates
 

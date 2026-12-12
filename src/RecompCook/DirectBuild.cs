@@ -18,7 +18,7 @@ public static class DirectBuild
     const long SpaceNeeded = 6_000_000_000;
 
     static string WorkRoot => Path.Combine(Toolbox.Home, "work");
-    static string WorkDir(Recipe r) => Path.Combine(WorkRoot, r.Id);
+    internal static string WorkDir(Recipe r) => Path.Combine(WorkRoot, r.Id);
 
     /// <summary>Changes whenever a file of the recipe does. Says which recipe the player agreed to run.</summary>
     public static string Fingerprint(Recipe r)

@@ -161,8 +161,21 @@ public static class Updater
             {
                 try { File.Delete(old); } catch { await Task.Delay(500); }
             }
+            // The previous app may still be closing and holding the download for a moment: try for a while.
             if (dir != null && Path.GetFileName(dir).StartsWith("recompcook-update-"))
-                try { Directory.Delete(dir, true); } catch { }
+                for (var i = 0; i < 30 && Directory.Exists(dir); i++)
+                {
+                    try { Directory.Delete(dir, true); } catch { await Task.Delay(500); }
+                }
+            // Downloads left by an earlier update that couldn't clean up (more than a day old).
+            try
+            {
+                foreach (var d in Directory.EnumerateDirectories(Path.GetTempPath(), "recompcook-update-*"))
+                    if (!string.Equals(d.TrimEnd('\\'), dir?.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+                        && Directory.GetLastWriteTimeUtc(d) < DateTime.UtcNow.AddDays(-1))
+                        try { Directory.Delete(d, true); } catch { }
+            }
+            catch { }
         });
     }
 }

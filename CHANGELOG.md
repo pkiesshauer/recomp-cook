@@ -2,6 +2,16 @@
 
 Each section is one release; the newest is at the top. A release's text on GitHub is its section here.
 
+## 0.9.0
+
+- **What Run will do.** The ready check now says in one line what a build will do, before you click Run: *Already built*, *Quick build, about 30 seconds: Japanese voices: off → on*, or *Long build (compile the game), 5–15 minutes: …*. **Details** lists each step, whether it's kept or done again, and why.
+- Times come from this PC: how long the same kind of build took last time. Before that, the recipe's estimate.
+- Right after this update, the app doesn't know yet what the existing build files hold, so the first overview gives a range ("about a minute, or 5–15 minutes if needed"). From the next build on it's exact.
+- It's based on the fingerprint: the app now keeps what each build was made from, and recipes say which parts each slow step depends on (`steps` in recipe.json).
+- The warning that the output folder already has files is no longer shown for a folder this recipe built before.
+- Fixed: after restarting the app with a file row's setting already on (for example Japanese voices), the row (Japanese disc image) was missing.
+- After an update, the downloaded release is removed reliably. Before, it could stay in the Temp folder when the previous app was still closing. Downloads left behind earlier are removed after a day.
+
 ## 0.8.0
 
 - **More than one file to pick.** After the game file, a recipe can ask for further files, each with its own row and **Browse…** button under Files and folders (`"pick": "file"` on a further input). If the row is left empty, the file is still looked for next to the game file, and the row then shows the file that was found.

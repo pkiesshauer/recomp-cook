@@ -41,6 +41,23 @@ public static class RecipeLoader
         if (!File.Exists(Path.Combine(r.Dir, "Dockerfile"))) e.Add("Dockerfile is missing.");
         if (!File.Exists(Path.Combine(r.Dir, "build.sh"))) e.Add("build.sh is missing.");
         if (r.HasRepo && string.IsNullOrWhiteSpace(r.Source.Commit)) e.Add("source.commit must be set when source.repo is.");
+        var stepIds = new HashSet<string>();
+        foreach (var s in r.Steps)
+        {
+            if (!InputIdRx.IsMatch(s.Id.Replace('-', '_'))) e.Add($"step id '{s.Id}' must be lowercase letters, digits, '-' or '_'.");
+            if (!stepIds.Add(s.Id)) e.Add($"step '{s.Id}' is defined twice.");
+            if (string.IsNullOrWhiteSpace(s.Label)) e.Add($"step '{s.Id}' needs a label.");
+            if (s.DependsOn.Count == 0) e.Add($"step '{s.Id}' needs \"dependsOn\": what makes it run again.");
+            foreach (var d in s.DependsOn)
+            {
+                if (d.StartsWith("setting ") && !r.AllSettings().Any(x => x.Key == d[8..])) e.Add($"step '{s.Id}' depends on unknown setting '{d[8..]}'.");
+                else if (d.StartsWith("input ") && !r.Inputs.Any(x => x.Id == d[6..])) e.Add($"step '{s.Id}' depends on unknown input '{d[6..]}'.");
+                else if (!d.StartsWith("setting ") && !d.StartsWith("input ") && !d.StartsWith("recipe.json ") && !File.Exists(Path.Combine(r.Dir, d)))
+                    e.Add($"step '{s.Id}' depends on '{d}', which isn't a file in the recipe.");
+            }
+            foreach (var key in (s.When ?? new()).Keys)
+                if (!r.Settings.Any(x => x.Key == key)) e.Add($"step '{s.Id}': \"when\" names unknown setting '{key}'.");
+        }
         if (r.Updates != null && !Updater.IsRepo(r.Updates)) e.Add("updates must be a GitHub repository as owner/name.");
 
         var keys = new HashSet<string>();

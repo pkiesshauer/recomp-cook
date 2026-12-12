@@ -16,7 +16,7 @@ namespace RecompCook;
 
 public partial class MainWindow : Window
 {
-    enum CheckKind { Ok, Fail, Warn, Pending }
+    enum CheckKind { Ok, Fail, Warn, Pending, Info }
 
     static readonly Brush Green = Brush("#16A34A"), Red = Brush("#DC2626"), Amber = Brush("#D97706"), Gray = Brush("#6B7280"), Ink = Brush("#111827");
 
@@ -134,9 +134,9 @@ public partial class MainWindow : Window
         var inputRow = NeedsInput(r) ? Visibility.Visible : Visibility.Collapsed;
         InputLabel.Visibility = InputBox.Visibility = InputBrowseButton.Visibility = inputRow;
         InputLabel.Text = r.PicksFile ? "Your game file" : "Your game files";
-        BuildExtraInputs(r);
 
         stored = SettingsFile.Load(paths, r.Id);
+        BuildExtraInputs(r); // after the settings: a row may depend on one
         BuildSettingsUI();
         RevalidateInputs();
         _ = CheckForUpdateAsync(r);
@@ -639,7 +639,9 @@ public partial class MainWindow : Window
                         .Any(p => !Path.GetFileName(p).Equals(ReportWriter.FolderName, StringComparison.OrdinalIgnoreCase));
                 }
                 catch { }
-                if (hasFiles) AddCheck(CheckKind.Warn, "The output folder already has files in it. Files with the same names will be replaced.");
+                // A folder this recipe built before is expected to have files: the overview below says what changes.
+                bool ours = store.State.For(recipe.Id).Builds.ContainsKey(UpToDate.Key(output));
+                if (hasFiles && !ours) AddCheck(CheckKind.Warn, "The output folder already has files in it. Files with the same names will be replaced.");
                 else AddCheck(CheckKind.Ok, "Output folder: " + output);
             }
 
@@ -650,6 +652,19 @@ public partial class MainWindow : Window
                 if (err == null) continue;
                 AddCheck(CheckKind.Fail, $"Setting '{s.Label}' {err}.");
                 ok = false;
+            }
+
+            // What Run will do, once everything it depends on is known.
+            if (ok && matches != null && problem == null && output.Length > 0)
+            {
+                try
+                {
+                    var r = recipe;
+                    var plan = BuildPlan.Make(store, r, eff, matches, paths, Path.GetFullPath(output), UsesDirect);
+                    AddCheck(plan.Built ? CheckKind.Ok : CheckKind.Info, plan.Headline,
+                        MakeButton("Details", (_, _) => MessageBox.Show(this, plan.Details(r), "What Run will do", MessageBoxButton.OK, MessageBoxImage.Information)));
+                }
+                catch (Exception ex) { AddCheck(CheckKind.Warn, "Couldn't tell what Run will do: " + ex.Message); }
             }
         }
 
@@ -665,6 +680,7 @@ public partial class MainWindow : Window
             CheckKind.Ok => ("✔", Green),
             CheckKind.Fail => ("✖", Red),
             CheckKind.Warn => ("⚠", Amber),
+            CheckKind.Info => ("▶", Ink),
             _ => ("…", Gray),
         };
         var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
@@ -746,8 +762,9 @@ public partial class MainWindow : Window
             return;
         }
         var settings = Effective();
-        var fingerprint = UpToDate.Fingerprint(r, settings, inputs, paths);
-        if (UpToDate.IsCurrent(store, r, output, fingerprint, settings))
+        bool direct = UsesDirect;
+        var plan = BuildPlan.Make(store, r, settings, inputs, paths, output, direct);
+        if (plan.Built)
         {
             Progress.IsIndeterminate = false;
             Progress.Value = 100;
@@ -755,7 +772,6 @@ public partial class MainWindow : Window
                       + "To build it again anyway, tick Clean build under the advanced settings.", Green);
             return;
         }
-        bool direct = UsesDirect;
         if (direct && !DirectDialog.Agreed(r, store) && !DirectDialog.Ask(r, store, this)) return;
         UpToDate.Forget(store, r, output); // what's there now won't be what was built until this run ends well
 
@@ -819,7 +835,7 @@ public partial class MainWindow : Window
         {
             Progress.Value = 100;
             SetStatus($"Done! Your files are in {output}", Green);
-            UpToDate.Remember(store, r, output, fingerprint, runner.Published);
+            UpToDate.Remember(store, r, output, plan, runner.Published, DateTime.Now - started);
             var size = await Cleanup.MeasureAsync(r, direct);
             var setup = UpToDate.SettingsProgram(r, output);
             var answer = IsLoaded ? KeepDialog.Ask(r.Name, size, direct, this, hasSettings: setup != null) : default;
@@ -830,6 +846,7 @@ public partial class MainWindow : Window
                 CancelButton.IsEnabled = false;
                 SetStatus("Deleting the build files…", Ink);
                 bool freed = await Cleanup.FreeAsync(r, direct);
+                UpToDate.ForgetBuildFiles(store, r, direct);
                 SetRunning(false);
                 SetStatus($"Done! Your files are in {output}\n"
                           + (freed ? "The build files were deleted." : "Some build files couldn't be deleted. Another program may still be using them."), Green);

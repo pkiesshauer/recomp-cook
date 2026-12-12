@@ -43,6 +43,10 @@ public sealed class Recipe
     public string? SettingsProgram { get; set; }
     /// <summary>The GitHub repository ("owner/name") whose latest release has this recipe's updates.</summary>
     public string? Updates { get; set; }
+    /// <summary>The slow parts of the build and what each depends on, for the overview of what Run will do.</summary>
+    public List<BuildStep> Steps { get; set; } = new();
+    /// <summary>How long a build takes when none of the steps has to run again, such as "about a minute".</summary>
+    public string? QuickTime { get; set; }
     [JsonIgnore] public bool CanBuildDirect => Direct.Count > 0 && Direct.All(Toolbox.Knows);
 
     /// <summary>The player picks one file (a disc image) instead of a folder to search.
@@ -61,6 +65,26 @@ public sealed class Recipe
 
     public override string ToString() =>
         IsLinked ? $"{Name}   (v{Version}, dev folder)" : $"{Name}   (v{Version})";
+}
+
+/// <summary>A slow part of the build. It runs again when one of the things it depends on changed.</summary>
+public sealed class BuildStep
+{
+    public string Id { get; set; } = "";
+    public string Label { get; set; } = "";
+    /// <summary>How long it takes, such as "5–15 minutes": shown until this PC has done it once.</summary>
+    public string Time { get; set; } = "";
+    /// <summary>Recipe files (paths in the recipe folder), "setting KEY", "input ID" (its checksum) and
+    /// "recipe.json FIELD". build.sh must skip the step on exactly these.</summary>
+    public List<string> DependsOn { get; set; } = new();
+    /// <summary>The step's results are kept with the build files (the work folder or Docker volume), not in the
+    /// output folder: they serve every output folder, and go when the build files are deleted.</summary>
+    public bool InBuildFiles { get; set; }
+    /// <summary>Only with these settings, like an input's "when".</summary>
+    public Dictionary<string, string>? When { get; set; }
+
+    public bool AppliesTo(IReadOnlyDictionary<string, string> settings) =>
+        When == null || When.All(kv => settings.TryGetValue(kv.Key, out var v) && string.Equals(v, kv.Value, StringComparison.OrdinalIgnoreCase));
 }
 
 public sealed class RecipeSource
@@ -207,6 +231,10 @@ public sealed class RecipeState
     public string? DirectAllowed { get; set; }
     /// <summary>What was last built into each output folder (key: the folder's full path, lower case).</summary>
     public Dictionary<string, BuildRecord> Builds { get; set; } = new();
+    /// <summary>What the build files hold, by route ("docker" or "direct"), for steps kept there.</summary>
+    public Dictionary<string, BuildRecord> BuildFiles { get; set; } = new();
+    /// <summary>Seconds the last build took on this PC, by route and the steps that ran ("direct|compile,jp-voices").</summary>
+    public Dictionary<string, double> Times { get; set; } = new();
 }
 
 public sealed class BuildRecord
@@ -214,6 +242,10 @@ public sealed class BuildRecord
     public string Fingerprint { get; set; } = "";
     /// <summary>What build.sh published into the output folder, by name.</summary>
     public List<string> Items { get; set; } = new();
+    /// <summary>What the fingerprint was made from (see <see cref="UpToDate.Parts"/>), to tell what changed since.</summary>
+    public Dictionary<string, string>? Parts { get; set; }
+    /// <summary>The key each step was done with.</summary>
+    public Dictionary<string, string> Steps { get; set; } = new();
     public DateTime Built { get; set; }
 }
 

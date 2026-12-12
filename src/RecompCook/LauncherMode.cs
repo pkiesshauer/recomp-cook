@@ -154,6 +154,7 @@ public static class LauncherMode
         }
 
         Directory.CreateDirectory(output);
+        var plan = BuildPlan.Make(store, r, settings, matches, paths, output, direct);
         UpToDate.Forget(store, r, output);
 
         var runner = new BuildRunner();
@@ -187,7 +188,7 @@ public static class LauncherMode
         }, paths, Path.Combine(paths.Data, "report"));
         if (code == 0)
         {
-            UpToDate.Remember(store, r, output, fingerprint, runner.Published);
+            UpToDate.Remember(store, r, output, plan, runner.Published, DateTime.Now - started);
             Report(0.99, "Keep the build files? Answer in the Recomp Cook window");
             var size = await Cleanup.MeasureAsync(r, direct);
             var setup = UpToDate.SettingsProgram(r, output);
@@ -196,6 +197,7 @@ public static class LauncherMode
             {
                 Report(0.99, "Deleting the build files");
                 await Cleanup.FreeAsync(r, direct); // the game is ready either way
+                UpToDate.ForgetBuildFiles(store, r, direct);
             }
             if (answer.OpenSettings && setup != null)
             {

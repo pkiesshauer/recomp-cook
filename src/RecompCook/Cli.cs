@@ -156,11 +156,13 @@ public static class Cli
             bad |= err != null;
         }
         if (bad) return 2;
-        if (checkOnly) { Console.WriteLine("Check passed."); return 0; }
 
         output = Path.GetFullPath(output!);
-        var fingerprint = UpToDate.Fingerprint(r, settings, matches, paths);
-        if (UpToDate.IsCurrent(store, r, output, fingerprint, settings))
+        var plan = BuildPlan.Make(store, r, settings, matches, paths, output, direct);
+        Console.WriteLine("Plan:");
+        foreach (var line in plan.Details(r).Split('\n')) Console.WriteLine("  " + line.TrimEnd('\r'));
+        if (checkOnly) { Console.WriteLine("Check passed."); return 0; }
+        if (plan.Built)
         {
             Console.WriteLine("Already built from this recipe, game file and settings: nothing to do. Add --set CLEAN_BUILD=true to build anyway.");
             Console.WriteLine("RESULT: SUCCESS (up to date)");
@@ -182,13 +184,14 @@ public static class Cli
             Log = runner.Log, ExitCode = code, Cancelled = runner.Cancelled, Direct = direct, Error = runner.LastError,
             SourceCommit = runner.SourceCommit, Started = started, Finished = DateTime.Now,
         }, paths);
-        if (code == 0) UpToDate.Remember(store, r, output, fingerprint, runner.Published);
+        if (code == 0) UpToDate.Remember(store, r, output, plan, runner.Published, DateTime.Now - started);
         Console.WriteLine(code == 0 ? "RESULT: SUCCESS" : $"RESULT: FAILED: {runner.LastError}");
         Console.WriteLine("Report:  " + dir);
         if (code == 0 && freeSpace)
         {
             var size = await Cleanup.MeasureAsync(r, direct);
             Console.WriteLine(await Cleanup.FreeAsync(r, direct) ? $"Deleted: about {Cleanup.Text(size)} of build files" : "Some build files couldn't be deleted.");
+            UpToDate.ForgetBuildFiles(store, r, direct);
         }
         return code == 0 ? 0 : code > 0 ? code : 1;
     }
