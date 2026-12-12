@@ -43,8 +43,9 @@ public sealed class Recipe
     public string? SettingsProgram { get; set; }
     [JsonIgnore] public bool CanBuildDirect => Direct.Count > 0 && Direct.All(Toolbox.Knows);
 
-    /// <summary>The player picks one file (a disc image) instead of a folder to search.</summary>
-    [JsonIgnore] public bool PicksFile => Inputs.Count == 1 && Inputs[0].Pick == "file";
+    /// <summary>The player picks one file (a disc image) instead of a folder to search.
+    /// Further inputs must be optional: they are looked for in the same folder as that file.</summary>
+    [JsonIgnore] public bool PicksFile => Inputs.Count >= 1 && Inputs[0].Pick == "file" && Inputs.Skip(1).All(i => !i.Required);
     [JsonIgnore] public string Dir { get; set; } = "";
     [JsonIgnore] public bool IsLinked { get; set; }
     [JsonIgnore] public string ImageTag => $"recomp-{Id}:{Version}".ToLowerInvariant();

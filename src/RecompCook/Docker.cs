@@ -226,6 +226,13 @@ public sealed class BuildRunner
             var target = r.PicksFile ? "/input/" + Path.GetFileName(q.InputPath) : "/input";
             args.Add("-v");
             args.Add($"{MountPath(q.InputPath)}:{target}:ro");
+            // Optional extra inputs found next to a picked file are shared one by one as well.
+            if (r.PicksFile)
+                foreach (var m in q.Inputs.Where(m => m.FullPath != null && m.Spec != r.Inputs[0]))
+                {
+                    args.Add("-v");
+                    args.Add($"{MountPath(m.FullPath!)}:/input/{Path.GetFileName(m.FullPath)}:ro");
+                }
         }
         foreach (var kv in Variables(q)) { args.Add("-e"); args.Add($"{kv.Key}={kv.Value ?? ""}"); }
         args.Add(r.ImageTag);

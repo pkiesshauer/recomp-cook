@@ -22,7 +22,9 @@ if (-not (Test-Path $app)) { throw "Build the app first: tools\publish.ps1" }
 # PowerShell 5.1's JSON reader doesn't take the // comments recipes may have.
 $json = ((Get-Content "$Recipe\recipe.json" -Encoding UTF8) -notmatch '^\s*//') -join "`n"
 $r = $json | ConvertFrom-Json
-if ($r.inputs.Count -ne 1 -or $r.inputs[0].pick -ne 'file') { throw 'Only recipes whose one input is picked as a file are supported so far.' }
+# The first input is picked as a file; any others must be optional, and Recomp Cook looks for them next to it.
+$extra = @($r.inputs | Select-Object -Skip 1)
+if ($r.inputs[0].pick -ne 'file' -or @($extra | Where-Object { $_.required -ne $false }).Count -gt 0) { throw 'Only recipes whose first input is picked as a file, with any others optional, are supported so far.' }
 $in = $r.inputs[0]
 $file = "$($r.id)-$($r.version).recipe"
 
@@ -31,7 +33,9 @@ $m = (Get-Content "$Recipe\recomplauncher.json" -Raw -Encoding UTF8).Replace('{i
 $program = "$GameFolder/$($m.start.program[0])"
 $m.start.program = @($program)
 $types = @($in.match | ForEach-Object { [IO.Path]::GetExtension($_).TrimStart('.') } | Where-Object { $_ } | Select-Object -Unique)
-$m | Add-Member inputs @(@{ id = 'game'; label = $in.label; help = $in.description; formats = @(@{ type = 'file'; extensions = $types }) })
+$help = $in.description
+foreach ($x in $extra) { $help += " Optional, in the same folder: $($x.label)." }
+$m | Add-Member inputs @(@{ id = 'game'; label = $in.label; help = $help; formats = @(@{ type = 'file'; extensions = $types }) })
 $m | Add-Member prepare ([ordered]@{
     program = @('RecompCook.exe')
     args    = @('--run', "{install}/$file", '--input', '{input:game}', '--output', '{install}', '--launcher')

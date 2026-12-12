@@ -63,7 +63,8 @@ public static class RecipeLoader
             if (!ids.Add(i.Id)) e.Add($"input '{i.Id}' is defined twice.");
             if (i.Match.Count == 0) e.Add($"input '{i.Id}' needs at least one 'match' pattern.");
             if (i.Pick is not ("folder" or "file")) e.Add($"input '{i.Id}': pick must be folder or file.");
-            if (i.Pick == "file" && r.Inputs.Count > 1) e.Add($"input '{i.Id}': pick \"file\" only works when it is the only input.");
+            if (i.Pick == "file" && (i != r.Inputs[0] || r.Inputs.Skip(1).Any(x => x.Required)))
+                e.Add($"input '{i.Id}': pick \"file\" only works for the first input, with every other input optional (those are looked for next to the picked file).");
             if (string.IsNullOrWhiteSpace(i.Label)) i.Label = i.Id;
             if (i.Variants.Count == 0 && !i.AnyFile)
                 e.Add($"input '{i.Id}' would accept any file: list the exact versions it takes under \"variants\", each with a hash, or set \"anyFile\": true if any file is fine.");

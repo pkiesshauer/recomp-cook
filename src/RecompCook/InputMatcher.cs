@@ -83,7 +83,15 @@ public static class InputMatcher
         progress?.Report("Looking at your game files…");
         var files = new List<(string Full, string Rel)>();
         var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
-        if (recipe.PicksFile) files.Add((path, Path.GetFileName(path)));
+        if (recipe.PicksFile)
+        {
+            files.Add((path, Path.GetFileName(path)));
+            // Optional extra inputs (such as a second disc) are looked for next to the picked file.
+            if (recipe.Inputs.Count > 1 && Path.GetDirectoryName(Path.GetFullPath(path)) is { } dir)
+                foreach (var f in Directory.EnumerateFiles(dir))
+                    if (!string.Equals(Path.GetFullPath(f), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                        files.Add((f, Path.GetFileName(f)));
+        }
         else foreach (var f in Directory.EnumerateFiles(path, "*", opts))
         {
             ct.ThrowIfCancellationRequested();
@@ -99,8 +107,11 @@ public static class InputMatcher
             var patterns = spec.Match.Select(m => (Glob: m.Replace('\\', '/'), Rx: Glob.ToRegex(m))).ToList();
             // Earlier patterns win (e.g. "*.cue" before "*.bin"), then shallower, then by name.
             int Rank((string Full, string Rel) f) => patterns.FindIndex(p => p.Rx.IsMatch(p.Glob.Contains('/') ? f.Rel : Path.GetFileName(f.Full)));
+            // A picked file is the first input, and only that.
+            bool first = recipe.PicksFile && spec == recipe.Inputs[0];
             var candidates = files
                 .Where(f => !used.Contains(f.Full))
+                .Where(f => recipe.PicksFile ? first == (f.Full == path) : true)
                 .Where(f => Rank(f) >= 0)
                 .OrderBy(Rank)
                 .ThenBy(f => f.Rel.Count(c => c == '/'))
@@ -151,6 +162,18 @@ public static class InputMatcher
                     break;
                 }
                 tried.Add($"{c.Rel} (SHA-1 {h["sha1"]})");
+            }
+            if (found == null && !spec.Required)
+            {
+                // An optional input in the wrong version is left out, not an error.
+                results.Add(new MatchedInput
+                {
+                    Spec = spec, Ok = true,
+                    Message = $"{spec.Label}: not found (optional). " + (tried.Count == 1 ? $"{Path.GetFileName(candidates[0].Rel)} isn't" : $"None of {tried.Count} files is")
+                              + $" {string.Join(" or ", spec.Variants.Select(v => v.Label))}.",
+                    Detail = "Checked: " + string.Join("; ", tried.Take(5)),
+                });
+                continue;
             }
             var which = tried.Count == 1
                 ? $"{Path.GetFileName(candidates[0].Rel)} isn't"
