@@ -1,0 +1,28 @@
+<Window x:Class="RecompCook.ExtraInputDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Recomp Cook" Width="580" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" Background="White" FontFamily="Segoe UI" FontSize="13">
+    <StackPanel Margin="22,18,22,20">
+        <TextBlock x:Name="TitleText" FontSize="18" FontWeight="SemiBold" Foreground="#111827" TextWrapping="Wrap"/>
+        <TextBlock x:Name="IntroText" TextWrapping="Wrap" Margin="0,10,0,0"/>
+        <TextBlock x:Name="InputLabel" FontWeight="SemiBold" Margin="0,14,0,4"/>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="PathBox" Padding="4,5" Margin="0,0,8,0" TextChanged="PathBox_TextChanged"/>
+            <Button Grid.Column="1" Content="Browse…" Padding="14,5" Click="Browse_Click"/>
+        </Grid>
+        <Border x:Name="ProblemBox" Background="#FEF2F2" BorderBrush="#FCA5A5" BorderThickness="1" CornerRadius="6"
+                Padding="12,8" Margin="0,10,0,0" Visibility="Collapsed">
+            <TextBlock x:Name="ProblemText" TextWrapping="Wrap" Foreground="#7F1D1D"/>
+        </Border>
+        <TextBlock x:Name="SkipText" TextWrapping="Wrap" Foreground="#6B7280" Margin="0,12,0,0"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+            <Button x:Name="SkipButton" Content="Skip" Padding="14,8" Margin="0,0,10,0" IsCancel="True"/>
+            <Button x:Name="GoButton" Style="{StaticResource PrimaryButton}" FontSize="13" Padding="18,8" Click="Go_Click"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

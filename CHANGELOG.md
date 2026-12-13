@@ -2,6 +2,12 @@
 
 Each section is one release; the newest is at the top. A release's text on GitHub is its section here.
 
+## 0.10.0
+
+- **Mods in launcher builds (Quiver).** A launcher only gives Recomp Cook the game file, so a mod that needs a second file (such as the Japanese voices, from your Musou Orochi disc) couldn't be made there. Now Recomp Cook asks during the launcher's build, in a small window: choose the file (it's filled in when it's next to the game file) or **Skip**. The file is checked before the build goes on.
+- The answer is kept for the launcher's later builds, such as updates, so the mod stays. **Skip** asks again when the recipe gets an update.
+- **Result in the game folder itself.** Recomp Cook makes the game's own folder inside the folder you choose under **Put the result in**. When you choose that game folder itself (for example `…\Warriors Orochi`), it now asks whether to use the folder above instead. Before, it built a second copy inside it, which the launcher or your shortcut never starts.
+
 ## 0.9.1
 
 - **The update dialog shows what's new in Recomp Cook too,** when an update brings a newer app: the notes of every app version since yours, not just the recipe's. They come from the app's releases on GitHub; without them the update works as before.

@@ -439,6 +439,10 @@ public partial class MainWindow : Window
         inputDebounce.Start();
     }
 
+    /// <summary>The folder the recipe makes in the output folder, from its settings program ("Game/Setup.exe").</summary>
+    static string? GameFolder(Recipe r) =>
+        r.SettingsProgram?.Replace('\\', '/').Split('/') is { Length: > 1 } parts ? parts[0] : null;
+
     void OutputBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (loading || recipe == null) return;
@@ -756,6 +760,19 @@ public partial class MainWindow : Window
         var inputs = matches;
         var input = NeedsInput(r) ? Path.GetFullPath(InputBox.Text.Trim()) : "";
         var output = Path.GetFullPath(OutputBox.Text.Trim());
+        // The recipe makes its game folder inside the output folder: choosing that game folder itself would build a
+        // second copy inside it, which the game's shortcut or launcher never starts.
+        if (GameFolder(r) is { } game && Path.GetDirectoryName(output.TrimEnd('\\')) is { } parent
+            && string.Equals(Path.GetFileName(output.TrimEnd('\\')), game, StringComparison.OrdinalIgnoreCase))
+        {
+            var answer = MessageBox.Show(this,
+                $"This is the game folder itself. Recomp Cook makes a folder named \"{game}\" inside the folder you choose, " +
+                $"so this would build a second copy in:\n\n{Path.Combine(output, game)}\n\n" +
+                $"Build into the folder above instead? That updates the game in \"{output}\".\n\n{parent}",
+                "Recomp Cook", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.Cancel) return;
+            if (answer == MessageBoxResult.Yes) { OutputBox.Text = parent; output = parent; }
+        }
         try { Directory.CreateDirectory(output); }
         catch (Exception ex)
         {

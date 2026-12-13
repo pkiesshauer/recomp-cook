@@ -224,6 +224,8 @@ public sealed class RecipeState
     public string? Input { get; set; }
     /// <summary>Files picked for the further inputs, by input id.</summary>
     public Dictionary<string, string> Files { get; set; } = new();
+    /// <summary>Launcher builds: further inputs the player skipped, with the recipe version they were asked at.</summary>
+    public Dictionary<string, string> Skipped { get; set; } = new();
     public string? Output { get; set; }
     /// <summary>"docker" or "direct" when the player chose one; otherwise Docker when it's there.</summary>
     public string? Route { get; set; }

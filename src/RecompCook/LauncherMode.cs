@@ -78,6 +78,76 @@ public static class LauncherMode
         }
     }
 
+    /// <summary>Launchers pass only the game file. A further file that switches on a mod (an input whose "when" is one
+    /// bool setting, such as a Japanese disc) is asked for here: once, remembered for later builds, and again after a
+    /// skip when the recipe updates. Returns the files to use; <paramref name="answered"/> gets the switches.</summary>
+    static async Task<Dictionary<string, string>> AskExtraFilesAsync(Recipe r, RecipeStore store, string input,
+        Dictionary<string, string> chosen, Dictionary<string, string> sets, Dictionary<string, string> answered)
+    {
+        var picked = new Dictionary<string, string>();
+        var state = store.State.For(r.Id);
+        foreach (var spec in r.ExtraFiles)
+        {
+            if (ExtraInputDialog.SwitchFor(r, spec) is not { } on || sets.ContainsKey(on.Key)) continue; // the launcher decides
+            state.Files.TryGetValue(spec.Id, out var saved);
+            if (!string.IsNullOrEmpty(saved) && File.Exists(saved)) { picked[spec.Id] = saved; answered[on.Key] = "true"; continue; }
+            if (state.Skipped.TryGetValue(spec.Id, out var at) && at == r.Version) { answered[on.Key] = "false"; continue; }
+
+            string? problem = string.IsNullOrEmpty(saved) ? null : $"The file chosen last time isn't there any more: {saved}";
+            string? path = string.IsNullOrEmpty(saved) ? NextTo(spec, input) : saved;
+            while (true)
+            {
+                Report(0.005, "Waiting for your answer in the Recomp Cook window");
+                var file = ExtraInputDialog.Ask(r, spec, on, path, problem);
+                if (file == null)
+                {
+                    state.Skipped[spec.Id] = r.Version;
+                    state.Files.Remove(spec.Id);
+                    answered[on.Key] = "false";
+                    break;
+                }
+                if (string.Equals(Path.GetFullPath(file), input, StringComparison.OrdinalIgnoreCase))
+                {
+                    problem = $"That's your game file. Choose the other one: {spec.Label}.";
+                    path = file;
+                    continue;
+                }
+                Report(0.008, $"Checking {spec.Label}");
+                var with = new Dictionary<string, string>(chosen) { [on.Key] = "true" };
+                var check = await InputMatcher.MatchAsync(r, input, new Dictionary<string, string> { [spec.Id] = file },
+                    SettingsFile.Effective(r, with, new Dictionary<string, string>()), new Texts(), CancellationToken.None);
+                var mine = check.First(m => m.Spec == spec);
+                if (mine.Ok && !mine.Skipped && mine.FullPath != null)
+                {
+                    state.Files[spec.Id] = file;
+                    state.Skipped.Remove(spec.Id);
+                    picked[spec.Id] = file;
+                    answered[on.Key] = "true";
+                    break;
+                }
+                problem = mine.Message;
+                path = file;
+            }
+            store.SaveState();
+        }
+        return picked;
+    }
+
+    /// <summary>A likely file for <paramref name="spec"/> next to the game file, by its more specific patterns
+    /// ("*musou*.iso", not just "*.iso").</summary>
+    static string? NextTo(InputSpec spec, string input)
+    {
+        if (Path.GetDirectoryName(input) is not { } dir) return null;
+        foreach (var m in spec.Match.Where(m => !System.Text.RegularExpressions.Regex.IsMatch(m, @"^\*\.[^*?/\\]+$")))
+        {
+            var rx = Glob.ToRegex(m);
+            var hit = Directory.EnumerateFiles(dir).FirstOrDefault(f =>
+                !string.Equals(Path.GetFullPath(f), input, StringComparison.OrdinalIgnoreCase) && rx.IsMatch(Path.GetFileName(f)));
+            if (hit != null) return hit;
+        }
+        return null;
+    }
+
     static async Task<int> BuildAsync(string recipeArg, string? input, string output, Dictionary<string, string> sets, bool? route)
     {
         Report(0, "Getting ready");
@@ -98,6 +168,7 @@ public static class LauncherMode
         catch (Exception ex) { return Fail(2, "This game's recipe couldn't be read" + (ex is IOException or UnauthorizedAccessException ? "." : ": " + ex.Message)); }
 
         var matches = new List<MatchedInput>();
+        var answered = new Dictionary<string, string>(); // switches for further inputs, from the player's answers
         if (r.Inputs.Count > 0)
         {
             if (input == null) return Fail(2, "Choose your copy of the game first.");
@@ -105,7 +176,9 @@ public static class LauncherMode
             if (InputMatcher.PathProblem(r, input) is { } problem) return WrongInput(r, problem);
             var chosen = SettingsFile.Load(paths, r.Id);
             foreach (var kv in sets) chosen[kv.Key] = kv.Value;
-            matches = await InputMatcher.MatchAsync(r, input, null, SettingsFile.Effective(r, chosen, new Dictionary<string, string>()), new Texts(), CancellationToken.None);
+            var picked = await AskExtraFilesAsync(r, store, input, chosen, sets, answered);
+            foreach (var kv in answered) chosen[kv.Key] = kv.Value;
+            matches = await InputMatcher.MatchAsync(r, input, picked, SettingsFile.Effective(r, chosen, new Dictionary<string, string>()), new Texts(), CancellationToken.None);
             var wrong = matches.FirstOrDefault(m => !m.Ok);
             if (wrong != null) return WrongInput(r, wrong.Message, wrong.Spec.Id);
         }
@@ -116,6 +189,7 @@ public static class LauncherMode
                 locked[kv.Key] = kv.Value;
         var stored = SettingsFile.Load(paths, r.Id);
         foreach (var kv in sets) stored[kv.Key] = kv.Value;
+        foreach (var kv in answered) stored[kv.Key] = kv.Value;
         var settings = SettingsFile.Effective(r, stored, locked);
         foreach (var s in r.AllSettings())
             if (s.Validate(settings[s.Key]) is { } err) return Fail(2, $"Setting '{s.Label}' {err}.");
