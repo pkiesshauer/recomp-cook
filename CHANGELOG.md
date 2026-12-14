@@ -2,6 +2,10 @@
 
 Each section is one release; the newest is at the top. A release's text on GitHub is its section here.
 
+## 0.11.1
+
+- **New icon.** Recomp Cook has its own icon now, a chef's hat whose sides run down into circuit wiring. It shows on the program file, in the title bar and on the taskbar.
+
 ## 0.11.0
 
 - **No more Docker.** Recomp Cook now always builds with its own portable build tools, which it downloads the first time (you see the list first; nothing is installed). Docker Desktop isn't needed or used any more, and the Ready check no longer asks about it.

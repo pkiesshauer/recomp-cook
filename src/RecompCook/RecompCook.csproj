@@ -9,9 +9,11 @@
     <Nullable>enable</Nullable>
     <AssemblyName>RecompCook</AssemblyName>
     <RootNamespace>RecompCook</RootNamespace>
-    <Version>0.11.0</Version>
+    <Version>0.11.1</Version>
     <Product>Recomp Cook</Product>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- The exe icon; WPF windows use it for their title bar and the taskbar too. Source drawings: Assets/*.svg -->
+    <ApplicationIcon>Assets\recomp-cook.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

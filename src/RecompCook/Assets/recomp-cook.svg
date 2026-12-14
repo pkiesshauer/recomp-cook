@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- O: as N with the big puff in front -->
+  <g transform="translate(0 0)">
+  <path d="M80 214 V122 A52 52 0 1 1 150.07 59.95 A34 34 0 0 1 190 114 V214 Z" fill="#FFFFFF"/>
+  <g fill="none" stroke="#111111" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M114 214 H92 Q80 214 80 202 V122 A52 52 0 1 1 150.07 59.95 A34 34 0 0 1 190 114 V202 Q190 214 178 214 H154"/>
+    <path d="M150.07 59.95 A52 52 0 0 1 138.09 109.4"/>
+    <path d="M100 214 V186"/>
+    <path d="M168 214 V192"/>
+  </g>
+  <g fill="#111111">
+    <circle cx="100" cy="214" r="7"/>
+    <circle cx="168" cy="214" r="7"/>
+  </g>
+  <g fill="#FFFFFF" stroke="#111111" stroke-width="7">
+    <circle cx="118" cy="214" r="7"/>
+    <circle cx="150" cy="214" r="7"/>
+    <circle cx="100" cy="182" r="7"/>
+    <circle cx="168" cy="188" r="7"/>
+  </g>
+  </g>
+</svg>
