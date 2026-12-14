@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace RecompCook;
 
-/// <summary>Before a recipe first runs without Docker: what gets downloaded, where it goes, and that there's no sandbox.</summary>
+/// <summary>Before a recipe first runs, and again when it changes: what gets downloaded, where it goes, and that there's no sandbox.</summary>
 public partial class DirectDialog : Window
 {
     bool agreed;
@@ -41,7 +41,7 @@ public partial class DirectDialog : Window
             ToolsBox.Visibility = Visibility.Collapsed;
             PlaceText.Text = $"The work files go into {Toolbox.Home}. You can delete them afterwards.";
         }
-        TrustText.Text = "Without Docker, a recipe can do anything on this PC that you can, like any program you run. Only go on if you trust where this recipe came from."
+        TrustText.Text = "A recipe runs on this PC like any program you start: it can do anything you can. Only go on if you trust where this recipe came from."
                          + (r.HasRepo ? $"\nIt builds the code from {r.Source.Repo}" : "");
         GoButton.Content = missing.Count > 0 ? "Download and build" : "Build";
     }

@@ -40,7 +40,7 @@ $m | Add-Member inputs @(@{ id = 'game'; label = $in.label; help = $help; format
 $m | Add-Member prepare ([ordered]@{
     program = @('RecompCook.exe')
     args    = @('--run', "{install}/$file", '--input', '{input:game}', '--output', '{install}', '--launcher')
-    label   = "building the game from your disc$(if (-not $r.direct) { ' with Docker Desktop' }) (10 minutes or more the first time)"
+    label   = "building the game from your disc (10 minutes or more the first time)"
     done    = @("{install}/$program")
 })
 

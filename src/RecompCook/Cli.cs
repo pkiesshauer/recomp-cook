@@ -17,7 +17,7 @@ public static class Cli
     [DllImport("kernel32.dll")] static extern bool AttachConsole(int pid);
 
     const string Usage =
-        "Usage: RecompCook.exe --run <recipe id | recipe folder | file.recipe> [--input <folder or file>] [--input-<id> <file>]... --output <dir> [--set KEY=VALUE]... [--check] [--direct | --docker] [--free-space] [--launcher]";
+        "Usage: RecompCook.exe --run <recipe id | recipe folder | file.recipe> [--input <folder or file>] [--input-<id> <file>]... --output <dir> [--set KEY=VALUE]... [--check] [--free-space] [--launcher]";
 
     sealed class LineProgress : IProgress<string>
     {
@@ -31,7 +31,6 @@ public static class Cli
 
         string? recipeArg = null, input = null, output = null;
         bool checkOnly = false, launcher = false, freeSpace = false;
-        bool? route = null; // true: without Docker
         var sets = new Dictionary<string, string>();
         var files = new Dictionary<string, string>(); // --input-<id> <file>: further inputs picked as files
         try
@@ -44,8 +43,7 @@ public static class Cli
                     case "--output": output = args[++i]; break;
                     case "--check": checkOnly = true; break;
                     case "--launcher": launcher = true; break;
-                    case "--direct": route = true; break;
-                    case "--docker": route = false; break;
+                    case "--direct": break; // the only way since 0.11.0; still accepted
                     case "--free-space": freeSpace = true; break;
                     case var a when a.StartsWith("--input-") && a.Length > 8:
                         files[a[8..]] = args[++i];
@@ -78,7 +76,7 @@ public static class Cli
         if (launcher)
         {
             if (output == null) { Console.Error.WriteLine(Usage); return 2; }
-            return await LauncherMode.RunAsync(recipeArg, input, output, sets, route);
+            return await LauncherMode.RunAsync(recipeArg, input, output, sets);
         }
 
         var paths = AppPaths.Init();
@@ -98,24 +96,8 @@ public static class Cli
         }
         Console.WriteLine($"Recipe:  {r.Name} v{r.Version}  ({r.Dir})");
 
-        bool direct = route == true;
-        if (direct)
-        {
-            if (!r.CanBuildDirect) { Console.Error.WriteLine("This recipe only works with Docker."); return 2; }
-            var tools = Toolbox.For(r);
-            Console.WriteLine("Docker:  not used. Tools: " + string.Join(", ", tools.Select(t => $"{t.Name} {t.Version}{(Toolbox.Has(t) ? "" : " (to download)")}")));
-        }
-        else
-        {
-            var (ds, dm) = await DockerStatus.CheckAsync();
-            Console.WriteLine("Docker:  " + dm);
-            if (ds != DockerStatus.State.Ok)
-            {
-                // Never by itself: it downloads tools and runs the recipe without a sandbox.
-                if (r.CanBuildDirect) Console.WriteLine("This recipe also works without Docker: add --direct.");
-                return 3;
-            }
-        }
+        var tools = Toolbox.For(r);
+        Console.WriteLine("Tools:   " + string.Join(", ", tools.Select(t => $"{t.Name} {t.Version}{(Toolbox.Has(t) ? "" : " (to download)")}")));
 
         var matches = new List<MatchedInput>();
         if (r.Inputs.Count == 0)
@@ -158,7 +140,7 @@ public static class Cli
         if (bad) return 2;
 
         output = Path.GetFullPath(output!);
-        var plan = BuildPlan.Make(store, r, settings, matches, paths, output, direct);
+        var plan = BuildPlan.Make(store, r, settings, matches, paths, output);
         Console.WriteLine("Plan:");
         foreach (var line in plan.Details(r).Split('\n')) Console.WriteLine("  " + line.TrimEnd('\r'));
         if (checkOnly) { Console.WriteLine("Check passed."); return 0; }
@@ -177,11 +159,11 @@ public static class Cli
         runner.Line += Console.WriteLine;
         runner.Phase += p => Console.WriteLine("==> " + p);
         var started = DateTime.Now;
-        int code = await runner.RunAsync(new RunRequest(r, input ?? "", output, settings, matches, paths.Runner, direct), cts.Token);
+        int code = await runner.RunAsync(new RunRequest(r, input ?? "", output, settings, matches, paths.Runner), cts.Token);
         var dir = ReportWriter.Write(new RunReport
         {
             Recipe = r, InputPath = input ?? "", OutputDir = output, Settings = settings, Inputs = matches,
-            Log = runner.Log, ExitCode = code, Cancelled = runner.Cancelled, Direct = direct, Error = runner.LastError,
+            Log = runner.Log, ExitCode = code, Cancelled = runner.Cancelled, Error = runner.LastError,
             SourceCommit = runner.SourceCommit, Started = started, Finished = DateTime.Now,
         }, paths);
         if (code == 0) UpToDate.Remember(store, r, output, plan, runner.Published, DateTime.Now - started);
@@ -189,9 +171,9 @@ public static class Cli
         Console.WriteLine("Report:  " + dir);
         if (code == 0 && freeSpace)
         {
-            var size = await Cleanup.MeasureAsync(r, direct);
-            Console.WriteLine(await Cleanup.FreeAsync(r, direct) ? $"Deleted: about {Cleanup.Text(size)} of build files" : "Some build files couldn't be deleted.");
-            UpToDate.ForgetBuildFiles(store, r, direct);
+            var size = await Cleanup.MeasureAsync(r);
+            Console.WriteLine(await Cleanup.FreeAsync(r) ? $"Deleted: about {Cleanup.Text(size)} of build files" : "Some build files couldn't be deleted.");
+            UpToDate.ForgetBuildFiles(store, r);
         }
         return code == 0 ? 0 : code > 0 ? code : 1;
     }

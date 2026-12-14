@@ -114,9 +114,9 @@ public static class UpToDate
     }
 
     /// <summary>The build files were deleted: steps kept there have to run again.</summary>
-    public static void ForgetBuildFiles(RecipeStore store, Recipe r, bool direct)
+    public static void ForgetBuildFiles(RecipeStore store, Recipe r)
     {
-        if (store.State.For(r.Id).BuildFiles.Remove(direct ? "direct" : "docker")) store.SaveState();
+        if (store.State.For(r.Id).BuildFiles.Remove("direct")) store.SaveState();
     }
 
     public static void Forget(RecipeStore store, Recipe r, string output)

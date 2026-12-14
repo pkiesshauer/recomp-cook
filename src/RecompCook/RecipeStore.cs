@@ -38,7 +38,7 @@ public static class RecipeLoader
         if (!IdRx.IsMatch(r.Id)) e.Add("id must be lowercase letters, digits, '.', '_' or '-'.");
         if (string.IsNullOrWhiteSpace(r.Name)) e.Add("name is missing.");
         if (!VersionRx.IsMatch(r.Version)) e.Add("version must be letters, digits, '.', '_' or '-'.");
-        if (!File.Exists(Path.Combine(r.Dir, "Dockerfile"))) e.Add("Dockerfile is missing.");
+        if (!r.CanBuildDirect) e.Add("\"direct\" doesn't list the build tools from Recomp Cook's list (recipes made for Docker need a new version).");
         if (!File.Exists(Path.Combine(r.Dir, "build.sh"))) e.Add("build.sh is missing.");
         if (r.HasRepo && string.IsNullOrWhiteSpace(r.Source.Commit)) e.Add("source.commit must be set when source.repo is.");
         var stepIds = new HashSet<string>();

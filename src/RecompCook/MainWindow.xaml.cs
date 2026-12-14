@@ -37,10 +37,6 @@ public partial class MainWindow : Window
     string? matchProgress, matchError;
     CancellationTokenSource? matchCts, runCts;
 
-    DockerStatus.State dockerState = DockerStatus.State.Checking;
-    string dockerMsg = "Checking Docker…";
-    bool dockerStarting;
-
     bool running, loading, updating;
     UpdateInfo? update;
     readonly Dictionary<string, UpdateInfo?> updateChecks = new(); // once per recipe while the app is open
@@ -64,11 +60,11 @@ public partial class MainWindow : Window
 
         foreach (var err in store.LoadErrors) AppendLog("WARNING: " + err);
         RefreshRecipes(store.State.LastRecipe);
-        Loaded += async (_, _) =>
+        Loaded += (_, _) =>
         {
             if (finishedUpdate != null) FinishUpdate(finishedUpdate);
             else Updater.CleanUp(null);
-            await CheckDockerAsync();
+            UpdateChecks();
         };
     }
 
@@ -584,32 +580,10 @@ public partial class MainWindow : Window
         ChecksPanel.Children.Clear();
         bool ok = true;
 
-        bool choice = recipe?.CanBuildDirect == true;
-        var without = MakeButton("Build without Docker", (_, _) => ChooseRoute("direct"));
-        switch (dockerState)
+        if (recipe != null)
         {
-            case var _ when UsesDirect:
-                var use = new List<Button>();
-                if (dockerState is DockerStatus.State.Ok or DockerStatus.State.NotRunning) use.Add(MakeButton("Use Docker", (_, _) => ChooseRoute("docker")));
-                var missing = Toolbox.For(recipe!).Where(t => !Toolbox.Has(t)).Sum(t => (double)t.Bytes);
-                AddCheck(CheckKind.Ok, "Building without Docker" + (missing > 0 ? $". {Cleanup.Text(missing)} of tools will be downloaded first; you'll see the list before that." : "."), use.ToArray());
-                break;
-            case DockerStatus.State.Ok:
-                AddCheck(CheckKind.Ok, dockerMsg, choice ? new[] { without } : Array.Empty<Button>());
-                break;
-            case DockerStatus.State.Checking:
-                AddCheck(CheckKind.Pending, dockerMsg);
-                ok = false;
-                break;
-            default:
-                ok = false;
-                var buttons = new List<Button>();
-                if (dockerState == DockerStatus.State.NotRunning && DockerStatus.DesktopExe() != null && !dockerStarting)
-                    buttons.Add(MakeButton("Start Docker", StartDocker_Click));
-                buttons.Add(MakeButton("Check again", async (_, _) => await CheckDockerAsync()));
-                if (choice) buttons.Add(without);
-                AddCheck(CheckKind.Fail, dockerMsg, buttons.ToArray());
-                break;
+            var missing = Toolbox.For(recipe).Where(t => !Toolbox.Has(t)).Sum(t => (double)t.Bytes);
+            if (missing > 0) AddCheck(CheckKind.Ok, $"Build tools: {Cleanup.Text(missing)} will be downloaded first; you'll see the list before that.");
         }
 
         if (recipe == null)
@@ -665,7 +639,7 @@ public partial class MainWindow : Window
                 try
                 {
                     var r = recipe;
-                    var plan = BuildPlan.Make(store, r, eff, matches, paths, Path.GetFullPath(output), UsesDirect);
+                    var plan = BuildPlan.Make(store, r, eff, matches, paths, Path.GetFullPath(output));
                     AddCheck(plan.Built ? CheckKind.Ok : CheckKind.Info, plan.Headline,
                         MakeButton("Details", (_, _) => MessageBox.Show(this, plan.Details(r), "What Run will do", MessageBoxButton.OK, MessageBoxImage.Information)));
                 }
@@ -713,44 +687,6 @@ public partial class MainWindow : Window
         return b;
     }
 
-    // ───────────── Docker ─────────────
-
-    /// <summary>Docker when it's installed, unless the player chose otherwise for this recipe.</summary>
-    bool UsesDirect => recipe is { CanBuildDirect: true } && store.State.For(recipe.Id).Route switch
-    {
-        "direct" => true,
-        "docker" => false,
-        _ => dockerState == DockerStatus.State.NotInstalled,
-    };
-
-    void ChooseRoute(string route)
-    {
-        if (recipe == null) return;
-        store.State.For(recipe.Id).Route = route;
-        store.SaveState();
-        UpdateChecks();
-    }
-
-    async Task CheckDockerAsync()
-    {
-        dockerState = DockerStatus.State.Checking;
-        dockerMsg = "Checking Docker…";
-        UpdateChecks();
-        (dockerState, dockerMsg) = await DockerStatus.CheckAsync();
-        UpdateChecks();
-    }
-
-    async void StartDocker_Click(object sender, RoutedEventArgs e)
-    {
-        dockerStarting = true;
-        dockerState = DockerStatus.State.Checking;
-        dockerMsg = "Starting Docker Desktop… (this can take a minute or two)";
-        UpdateChecks();
-        (dockerState, dockerMsg) = await DockerStatus.StartAsync();
-        dockerStarting = false;
-        UpdateChecks();
-    }
-
     // ───────────── Run ─────────────
 
     async void Run_Click(object sender, RoutedEventArgs e)
@@ -780,8 +716,7 @@ public partial class MainWindow : Window
             return;
         }
         var settings = Effective();
-        bool direct = UsesDirect;
-        var plan = BuildPlan.Make(store, r, settings, inputs, paths, output, direct);
+        var plan = BuildPlan.Make(store, r, settings, inputs, paths, output);
         if (plan.Built)
         {
             Progress.IsIndeterminate = false;
@@ -790,7 +725,7 @@ public partial class MainWindow : Window
                       + "To build it again anyway, tick Clean build under the advanced settings.", Green);
             return;
         }
-        if (direct && !DirectDialog.Agreed(r, store) && !DirectDialog.Ask(r, store, this)) return;
+        if (!DirectDialog.Agreed(r, store) && !DirectDialog.Ask(r, store, this)) return;
         UpToDate.Forget(store, r, output); // what's there now won't be what was built until this run ends well
 
         SetRunning(true);
@@ -821,7 +756,7 @@ public partial class MainWindow : Window
         int code;
         try
         {
-            code = await runner.RunAsync(new RunRequest(r, input, output, settings, inputs, paths.Runner, direct), runCts.Token);
+            code = await runner.RunAsync(new RunRequest(r, input, output, settings, inputs, paths.Runner), runCts.Token);
         }
         catch (Exception ex)
         {
@@ -835,7 +770,7 @@ public partial class MainWindow : Window
             lastReportDir = ReportWriter.Write(new RunReport
             {
                 Recipe = r, InputPath = input, OutputDir = output, Settings = settings, Inputs = inputs,
-                Log = runner.Log, ExitCode = code, Cancelled = runner.Cancelled, Direct = direct, Error = runner.LastError,
+                Log = runner.Log, ExitCode = code, Cancelled = runner.Cancelled, Error = runner.LastError,
                 SourceCommit = runner.SourceCommit, Started = started, Finished = DateTime.Now,
             }, paths);
             lastReportRecipe = r.Id;
@@ -854,17 +789,17 @@ public partial class MainWindow : Window
             Progress.Value = 100;
             SetStatus($"Done! Your files are in {output}", Green);
             UpToDate.Remember(store, r, output, plan, runner.Published, DateTime.Now - started);
-            var size = await Cleanup.MeasureAsync(r, direct);
+            var size = await Cleanup.MeasureAsync(r);
             var setup = UpToDate.SettingsProgram(r, output);
-            var answer = IsLoaded ? KeepDialog.Ask(r.Name, size, direct, this, hasSettings: setup != null) : default;
+            var answer = IsLoaded ? KeepDialog.Ask(r.Name, size, this, hasSettings: setup != null) : default;
             if (answer.OpenSettings && setup != null) GameSettings.Open(setup, wait: false);
             if (answer.Delete)
             {
                 SetRunning(true);
                 CancelButton.IsEnabled = false;
                 SetStatus("Deleting the build files…", Ink);
-                bool freed = await Cleanup.FreeAsync(r, direct);
-                UpToDate.ForgetBuildFiles(store, r, direct);
+                bool freed = await Cleanup.FreeAsync(r);
+                UpToDate.ForgetBuildFiles(store, r);
                 SetRunning(false);
                 SetStatus($"Done! Your files are in {output}\n"
                           + (freed ? "The build files were deleted." : "Some build files couldn't be deleted. Another program may still be using them."), Green);
@@ -1006,7 +941,6 @@ public partial class MainWindow : Window
             e.Cancel = true;
             return;
         }
-        runCts?.Cancel();
-        BuildRunner.KillContainer(recipe.ContainerName);
+        runCts?.Cancel(); // the build tools end with the app (DirectBuild runs them in a job)
     }
 }

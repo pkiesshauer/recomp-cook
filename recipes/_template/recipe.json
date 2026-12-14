@@ -14,8 +14,8 @@
     "commit": "0000000000000000000000000000000000000000"
   },
 
-  // Once build.sh also works without Docker (see "Building without Docker" in docs/recipe-format.md):
-  // "direct": ["llvm-mingw", "cmake", "ninja", "python"],
+  // The build tools build.sh needs (see "Build tools" in docs/recipe-format.md). Git's bash is always there.
+  "direct": ["llvm-mingw", "cmake", "ninja", "python"],
 
   "inputs": [
     {

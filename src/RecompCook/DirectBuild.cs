@@ -106,7 +106,7 @@ public static class DirectBuild
         env["RECIPE"] = Slashes(recipe);
 
         using var job = new Job();
-        log("> build.sh without Docker, in " + work);
+        log("> build.sh in " + work);
         int code = await ProcessRunner.RunAsync(psi, onLine, ct, job.End, holdInput: true, started: p =>
         {
             job.Add(p); // direct.sh waits for this line before it starts anything

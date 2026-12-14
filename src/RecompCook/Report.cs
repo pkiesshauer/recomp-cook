@@ -17,7 +17,6 @@ public sealed class RunReport
     public IReadOnlyList<string> Log { get; init; } = Array.Empty<string>();
     public int ExitCode { get; init; }
     public bool Cancelled { get; init; }
-    public bool Direct { get; init; }
     public string? Error { get; init; }
     public string? SourceCommit { get; init; }
     public DateTime Started { get; init; }
@@ -49,7 +48,7 @@ public static class ReportWriter
         sb.AppendLine("Recomp Cook run report");
         sb.AppendLine($"App version:  {AppInfo.Version}");
         sb.AppendLine($"Windows:      {Environment.OSVersion.VersionString}");
-        sb.AppendLine($"Built with:   {(r.Direct ? "portable tools, without Docker" : "Docker")}");
+        sb.AppendLine("Built with:   the portable build tools");
         sb.AppendLine($"Started:      {r.Started:yyyy-MM-dd HH:mm:ss}");
         sb.AppendLine($"Duration:     {(r.Finished - r.Started):hh\\:mm\\:ss}");
         sb.AppendLine($"Result:       {(r.Cancelled ? "Cancelled" : r.ExitCode == 0 ? "Success" : $"Failed (exit code {r.ExitCode})")}");

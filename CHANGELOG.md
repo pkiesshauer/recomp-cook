@@ -2,6 +2,12 @@
 
 Each section is one release; the newest is at the top. A release's text on GitHub is its section here.
 
+## 0.11.0
+
+- **No more Docker.** Recomp Cook now always builds with its own portable build tools, which it downloads the first time (you see the list first; nothing is installed). Docker Desktop isn't needed or used any more, and the Ready check no longer asks about it.
+- If you built with Docker before, the first build after this update builds everything once more with the tools. Afterwards you can free the space Docker used: delete the `recomp-…` images and volumes in Docker Desktop, or uninstall Docker Desktop if nothing else needs it.
+- For recipe authors: recipes no longer have a Dockerfile, and `direct` (the tools a recipe needs) is required. A recipe without it isn't loaded. `--docker` is gone from the command line; `--direct` is still accepted and does nothing.
+
 ## 0.10.0
 
 - **Mods in launcher builds (Quiver).** A launcher only gives Recomp Cook the game file, so a mod that needs a second file (such as the Japanese voices, from your Musou Orochi disc) couldn't be made there. Now Recomp Cook asks during the launcher's build, in a small window: choose the file (it's filled in when it's next to the game file) or **Skip**. The file is checked before the build goes on.

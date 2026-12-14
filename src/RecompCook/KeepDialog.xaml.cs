@@ -13,17 +13,14 @@ public partial class KeepDialog : Window
 {
     bool delete;
 
-    KeepDialog(string game, double bytes, bool direct, bool hasSettings)
+    KeepDialog(string game, double bytes, bool hasSettings)
     {
         InitializeComponent();
         TitleText.Text = $"{game} is ready. Keep the build files?";
-        SizeText.Text = $"The tools and work files from this build take up {(bytes > 0 ? "about " + Cleanup.Text(bytes) : "several GB")}{(direct ? "" : " in Docker")}.";
-        DeleteText.Text = direct ? "You get the space back right away." : "Docker can use the space for other things.";
-        DeleteTools.Text = direct ? ", and downloads the build tools again" : "";
+        SizeText.Text = $"The tools and work files from this build take up {(bytes > 0 ? "about " + Cleanup.Text(bytes) : "several GB")}.";
         SettingsBox.Visibility = hasSettings ? Visibility.Visible : Visibility.Collapsed;
         // Ticking it stops the countdown: the player is answering.
         SettingsBox.Checked += (_, _) => Answering?.Invoke();
-        DockerHint.Visibility = direct ? Visibility.Collapsed : Visibility.Visible;
     }
 
     event Action? Answering;
@@ -34,9 +31,9 @@ public partial class KeepDialog : Window
     /// <summary>Closing the window keeps them.</summary>
     /// <param name="keepAfter">Seconds until it answers "keep" by itself, for a launcher that waits to start the game.</param>
     /// <param name="hasSettings">Offer to open the game's settings program first.</param>
-    public static KeepAnswer Ask(string game, double bytes, bool direct, Window? owner = null, int keepAfter = 0, bool hasSettings = false)
+    public static KeepAnswer Ask(string game, double bytes, Window? owner = null, int keepAfter = 0, bool hasSettings = false)
     {
-        var d = new KeepDialog(game, bytes, direct, hasSettings);
+        var d = new KeepDialog(game, bytes, hasSettings);
         if (owner != null)
         {
             d.Owner = owner;

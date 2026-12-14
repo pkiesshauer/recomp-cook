@@ -37,7 +37,7 @@ public sealed class Recipe
     public RecipeSource Source { get; set; } = new();
     public List<InputSpec> Inputs { get; set; } = new();
     public List<SettingSpec> Settings { get; set; } = new();
-    /// <summary>Tools from the app's list that build.sh needs without Docker. Empty: this recipe only works with Docker.</summary>
+    /// <summary>Tools from the app's list that build.sh needs. Empty: a recipe made for Docker, which this app no longer runs.</summary>
     public List<string> Direct { get; set; } = new();
     /// <summary>The game's own settings program, relative to the output folder, offered before the first start.</summary>
     public string? SettingsProgram { get; set; }
@@ -56,9 +56,6 @@ public sealed class Recipe
     [JsonIgnore] public IEnumerable<InputSpec> ExtraFiles => PicksFile ? Inputs.Skip(1).Where(i => i.Pick == "file") : Enumerable.Empty<InputSpec>();
     [JsonIgnore] public string Dir { get; set; } = "";
     [JsonIgnore] public bool IsLinked { get; set; }
-    [JsonIgnore] public string ImageTag => $"recomp-{Id}:{Version}".ToLowerInvariant();
-    [JsonIgnore] public string ContainerName => $"recomp-{Id}";
-    [JsonIgnore] public string CacheVolume => $"recomp-cache-{Id}";
     [JsonIgnore] public bool HasRepo => !string.IsNullOrWhiteSpace(Source.Repo);
 
     public IEnumerable<SettingSpec> AllSettings() => Settings.Concat(BuiltIn.For(this));
@@ -77,7 +74,7 @@ public sealed class BuildStep
     /// <summary>Recipe files (paths in the recipe folder), "setting KEY", "input ID" (its checksum) and
     /// "recipe.json FIELD". build.sh must skip the step on exactly these.</summary>
     public List<string> DependsOn { get; set; } = new();
-    /// <summary>The step's results are kept with the build files (the work folder or Docker volume), not in the
+    /// <summary>The step's results are kept with the build files (the work folder), not in the
     /// output folder: they serve every output folder, and go when the build files are deleted.</summary>
     public bool InBuildFiles { get; set; }
     /// <summary>Only with these settings, like an input's "when".</summary>
@@ -227,13 +224,11 @@ public sealed class RecipeState
     /// <summary>Launcher builds: further inputs the player skipped, with the recipe version they were asked at.</summary>
     public Dictionary<string, string> Skipped { get; set; } = new();
     public string? Output { get; set; }
-    /// <summary>"docker" or "direct" when the player chose one; otherwise Docker when it's there.</summary>
-    public string? Route { get; set; }
-    /// <summary>The recipe (see <see cref="DirectBuild.Fingerprint"/>) the player agreed to run without Docker.</summary>
+    /// <summary>The recipe (see <see cref="DirectBuild.Fingerprint"/>) the player agreed to run.</summary>
     public string? DirectAllowed { get; set; }
     /// <summary>What was last built into each output folder (key: the folder's full path, lower case).</summary>
     public Dictionary<string, BuildRecord> Builds { get; set; } = new();
-    /// <summary>What the build files hold, by route ("docker" or "direct"), for steps kept there.</summary>
+    /// <summary>What the build files hold, under "direct" (Docker builds used "docker"), for steps kept there.</summary>
     public Dictionary<string, BuildRecord> BuildFiles { get; set; } = new();
     /// <summary>Seconds the last build took on this PC, by route and the steps that ran ("direct|compile,jp-voices").</summary>
     public Dictionary<string, double> Times { get; set; } = new();

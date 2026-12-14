@@ -60,13 +60,13 @@ public static class LauncherMode
         public void Report(string value) => LauncherMode.Report(0.02, value);
     }
 
-    public static async Task<int> RunAsync(string recipeArg, string? input, string output, Dictionary<string, string> sets, bool? route)
+    public static async Task<int> RunAsync(string recipeArg, string? input, string output, Dictionary<string, string> sets)
     {
         // Launchers read UTF-8, whatever this PC's own code page is.
         var utf8 = new System.Text.UTF8Encoding(false);
         Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
         Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
-        try { return await BuildAsync(recipeArg, input, output, sets, route); }
+        try { return await BuildAsync(recipeArg, input, output, sets); }
         catch (Exception ex)
         {
             // Its message can hold folder paths, so it goes into a file.
@@ -148,7 +148,7 @@ public static class LauncherMode
         return null;
     }
 
-    static async Task<int> BuildAsync(string recipeArg, string? input, string output, Dictionary<string, string> sets, bool? route)
+    static async Task<int> BuildAsync(string recipeArg, string? input, string output, Dictionary<string, string> sets)
     {
         Report(0, "Getting ready");
         // A launcher may take a long silence for a program that hangs.
@@ -198,37 +198,19 @@ public static class LauncherMode
         var fingerprint = UpToDate.Fingerprint(r, settings, matches, paths);
         if (UpToDate.IsCurrent(store, r, output, fingerprint, settings))
         {
-            // An update that changed nothing the build uses: no Docker, no build.
+            // An update that changed nothing the build uses: no build.
             Report(1, "Already built from this recipe and your copy: nothing to do");
             return 0;
         }
 
-        bool direct = route == true && r.CanBuildDirect;
-        if (!direct)
-        {
-            var (state, message) = await DockerStatus.CheckAsync();
-            if (state == DockerStatus.State.NotRunning && DockerStatus.DesktopExe() != null)
-            {
-                Report(0.01, "Starting Docker Desktop (this can take a minute or two)");
-                (state, message) = await DockerStatus.StartAsync();
-            }
-            if (state != DockerStatus.State.Ok)
-            {
-                if (route != false && r.CanBuildDirect) direct = true;
-                else if (state == DockerStatus.State.NotInstalled)
-                    return Fail(3, "This game is built on your PC with Docker Desktop, which isn't installed. Install it from docker.com, restart the PC, then try again.");
-                else return Fail(3, message);
-            }
-        }
-
-        if (direct && !DirectDialog.Agreed(r, store))
+        if (!DirectDialog.Agreed(r, store))
         {
             Report(0.04, "Waiting for your answer in the Recomp Cook window");
             if (!DirectDialog.Ask(r, store)) return Fail(3, "The build was cancelled. Nothing was downloaded.");
         }
 
         Directory.CreateDirectory(output);
-        var plan = BuildPlan.Make(store, r, settings, matches, paths, output, direct);
+        var plan = BuildPlan.Make(store, r, settings, matches, paths, output);
         UpToDate.Forget(store, r, output);
 
         var runner = new BuildRunner();
@@ -253,25 +235,25 @@ public static class LauncherMode
         };
 
         var started = DateTime.Now;
-        int code = await runner.RunAsync(new RunRequest(r, input ?? "", output, settings, matches, paths.Runner, direct), CancellationToken.None);
+        int code = await runner.RunAsync(new RunRequest(r, input ?? "", output, settings, matches, paths.Runner), CancellationToken.None);
         ReportWriter.Write(new RunReport
         {
             Recipe = r, InputPath = input ?? "", OutputDir = output, Settings = settings, Inputs = matches,
-            Log = runner.Log, ExitCode = code, Cancelled = runner.Cancelled, Direct = direct, Error = runner.LastError,
+            Log = runner.Log, ExitCode = code, Cancelled = runner.Cancelled, Error = runner.LastError,
             SourceCommit = runner.SourceCommit, Started = started, Finished = DateTime.Now,
         }, paths, Path.Combine(paths.Data, "report"));
         if (code == 0)
         {
             UpToDate.Remember(store, r, output, plan, runner.Published, DateTime.Now - started);
             Report(0.99, "Keep the build files? Answer in the Recomp Cook window");
-            var size = await Cleanup.MeasureAsync(r, direct);
+            var size = await Cleanup.MeasureAsync(r);
             var setup = UpToDate.SettingsProgram(r, output);
-            var answer = KeepDialog.Ask(r.Name, size, direct, keepAfter: 60, hasSettings: setup != null);
+            var answer = KeepDialog.Ask(r.Name, size, keepAfter: 60, hasSettings: setup != null);
             if (answer.Delete)
             {
                 Report(0.99, "Deleting the build files");
-                await Cleanup.FreeAsync(r, direct); // the game is ready either way
-                UpToDate.ForgetBuildFiles(store, r, direct);
+                await Cleanup.FreeAsync(r); // the game is ready either way
+                UpToDate.ForgetBuildFiles(store, r);
             }
             if (answer.OpenSettings && setup != null)
             {

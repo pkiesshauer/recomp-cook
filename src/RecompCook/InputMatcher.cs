@@ -24,7 +24,6 @@ public sealed class MatchedInput
     public IReadOnlyDictionary<string, string> Hashes { get; init; } = new Dictionary<string, string>();
     /// <summary>Not used with the current settings (its "when" doesn't hold): nothing to show or pass on.</summary>
     public bool Skipped { get; init; }
-    public string? ContainerPath => RelPath == null ? null : "/input/" + RelPath.Replace('\\', '/');
 }
 
 public static class InputMatcher

@@ -2,12 +2,12 @@
 # Recomp Cook runner library.
 # Every recipe's build.sh starts with:   source "$RECOMP_LIB"
 #
-# Use these instead of fixed paths, so the recipe also works without Docker (RECOMP_DIRECT=1), where they
-# are ordinary Windows folders such as C:/ProgramData/RecompCook/work/my-game:
-#   input_path ID   the user's game file, in /input (read-only)
-#   $OUT      /output: where finished files go (use `publish`)
-#   $WORK     /work: cache that survives between runs (cleared by CLEAN_BUILD=true); $SRC is $WORK/src
-#   $RECIPE   /recipe: the recipe folder (read-only)
+# The app sets these to ordinary Windows folders, such as C:/ProgramData/RecompCook/work/my-game:
+#   input_path ID   the user's game file (read it, never change it)
+#   $OUT      where finished files go (use `publish`)
+#   $WORK     cache that survives between runs (cleared by CLEAN_BUILD=true); $SRC is $WORK/src
+#   $RECIPE   the recipe folder (read-only)
+# RECOMP_DIRECT is always 1 (it told builds without Docker apart while the app had both).
 #
 # Messages starting with "##" are read by the Recomp Cook app:
 #   ##step N/T text   progress     ##warn text   warning
@@ -17,7 +17,7 @@
 
 set -Eeuo pipefail
 
-export WORK="${WORK:-/work}" OUT="${OUT:-/output}" RECIPE="${RECIPE:-/recipe}"
+export WORK="${WORK:?set by the app}" OUT="${OUT:?set by the app}" RECIPE="${RECIPE:?set by the app}"
 export SRC="$WORK/src"
 export JOBS="${JOBS:-$(nproc)}"
 
@@ -58,7 +58,7 @@ fetch_source() {
     [[ -n "$ref" ]] || ref="${RECIPE_COMMIT:-}"
     [[ -n "$repo" ]] || fail "This recipe has no source repository set."
     [[ -n "$ref" ]] || fail "This recipe has no source commit pinned."
-    command -v git >/dev/null || fail "git is not installed in this recipe's Dockerfile."
+    command -v git >/dev/null || fail "git is missing from the build tools."
 
     if [[ -d "$dest/.git" ]] && [[ "$(git -C "$dest" remote get-url origin 2>/dev/null)" == "$repo" ]]; then
         info "Reusing downloaded source in $dest"

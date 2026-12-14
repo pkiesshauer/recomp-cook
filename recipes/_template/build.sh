@@ -15,7 +15,7 @@ step 3 $TOTAL "Recompiling the game code"
 # (cd "$SRC" && ./tools/recompiler config.toml)
 
 step 4 $TOTAL "Compiling the PC version"
-# TODO: adjust to the project's build system and a Windows cross toolchain
+# TODO: adjust to the project's build system (llvm-mingw makes Windows programs)
 cmake -S "$SRC" -B "$WORK/build" -G Ninja -DCMAKE_BUILD_TYPE="${BUILD_TYPE^}"
 cmake --build "$WORK/build" -j "$JOBS"
 

@@ -36,11 +36,11 @@ public sealed class BuildPlan
     public string TimesKey => Route + "|" + string.Join(",", Redo.Select(s => s.Step.Id));
 
     public static BuildPlan Make(RecipeStore store, Recipe r, IReadOnlyDictionary<string, string> settings,
-        IEnumerable<MatchedInput> inputs, AppPaths paths, string output, bool direct)
+        IEnumerable<MatchedInput> inputs, AppPaths paths, string output)
     {
         var parts = UpToDate.Parts(r, settings, inputs, paths);
         var fingerprint = UpToDate.Fingerprint(parts);
-        var route = direct ? "direct" : "docker";
+        const string route = "direct"; // the key the build records are kept under (Docker builds used "docker")
         var state = store.State.For(r.Id);
         bool clean = settings.TryGetValue(BuiltIn.CleanBuild, out var c) && c == "true";
 
@@ -50,7 +50,7 @@ public sealed class BuildPlan
         state.Builds.TryGetValue(UpToDate.Key(output), out var inOutput);
         state.BuildFiles.TryGetValue(route, out var inFiles);
         // Build files deleted outside the app: what was kept there is gone.
-        if (direct && inFiles != null && !Directory.Exists(DirectBuild.WorkDir(r))) inFiles = null;
+        if (inFiles != null && !Directory.Exists(DirectBuild.WorkDir(r))) inFiles = null;
 
         var steps = new List<StepPlan>();
         foreach (var step in r.Steps.Where(s => s.AppliesTo(settings)))
@@ -61,7 +61,7 @@ public sealed class BuildPlan
             bool unsure = false;
             bool anyBuild = state.Builds.Count > 0 || state.BuildFiles.Count > 0;
             if (clean) reasons.Add("Clean build is ticked");
-            else if (record == null && step.InBuildFiles && (direct ? Directory.Exists(DirectBuild.WorkDir(r)) : anyBuild))
+            else if (record == null && step.InBuildFiles && Directory.Exists(DirectBuild.WorkDir(r)))
             {
                 // Built before, but by a version that didn't note what the build files hold.
                 unsure = true;

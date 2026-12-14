@@ -1,6 +1,6 @@
 {
   // Test recipe: turns any text file into a small Windows .exe that prints it.
-  // Proves the whole pipeline (Docker or not, inputs, settings, cross-compiling, output) without game files.
+  // Proves the whole pipeline (build tools, inputs, settings, compiling, output) without game files.
   "schemaVersion": 1,
   "id": "sample-hello",
   "name": "Sample: Hello Recomp",

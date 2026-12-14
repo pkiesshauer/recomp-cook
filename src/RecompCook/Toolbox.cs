@@ -20,12 +20,11 @@ public sealed record Tool(string Id, string Name, string Version, string From, s
     string[] Bin, string Root = "", string? Variable = null);
 
 /// <summary>
-/// The tools for building without Docker. All are portable: unpacked into one folder, nothing is installed.
+/// The build tools. All are portable: unpacked into one folder, nothing is installed.
 /// The list is fixed in the app, with a checksum for each download. A recipe can only pick from it by name.
 /// </summary>
 public static class Toolbox
 {
-    // Keep llvm-mingw at the version in the recipes' Dockerfiles, so both ways build the same thing.
     static readonly Tool Git = new("git", "Git for Windows", "2.56.1.2", "github.com/git-for-windows",
         "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/PortableGit-2.56.1.2-64-bit.7z.exe",
         "61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391", 69576064, new[] { @"ucrt64\bin", @"usr\bin" });

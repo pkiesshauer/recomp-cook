@@ -9,7 +9,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>RecompCook</AssemblyName>
     <RootNamespace>RecompCook</RootNamespace>
-    <Version>0.10.0</Version>
+    <Version>0.11.0</Version>
     <Product>Recomp Cook</Product>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
